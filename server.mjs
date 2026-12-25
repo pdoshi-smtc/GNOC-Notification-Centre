@@ -4,11 +4,16 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {randomUUID} from 'node:crypto'
 import {monitor} from './dashboard.mjs'
+import {readOpenAlerts} from './jsm.mjs'
 import {fileURLToPath} from 'node:url'
 
 const run=promisify(execFile)
 const root=fileURLToPath(new URL('.',import.meta.url))
 const token=randomUUID()
+try{process.loadEnvFile(root+'.env')}catch{}
+const jsmConfig=process.env.JIRA_BASE_URL&&process.env.JIRA_USER_EMAIL&&process.env.JIRA_API_TOKEN&&{
+  baseUrl:process.env.JIRA_BASE_URL.replace(/\/$/,''),email:process.env.JIRA_USER_EMAIL,token:process.env.JIRA_API_TOKEN
+}
 async function outlook(id){
   try {
     const args=['-NoProfile','-NonInteractive','-STA','-File',root+'outlook.ps1']
@@ -23,7 +28,17 @@ async function outlook(id){
       'Could not read Outlook. Check the desktop connection and local PowerShell permissions, then refresh.')
   }
 }
-const app=monitor(outlook)
+async function read(){
+  const mail=await outlook()
+  if(!jsmConfig) return mail
+  try{
+    const alerts=await readOpenAlerts(jsmConfig)
+    return {...mail,messages:[...mail.messages,...alerts]}
+  }catch(e){
+    return {...mail,error:mail.error||('JSM: '+e.message)}
+  }
+}
+const app=monitor(read)
 const files=new Map(['index.html','style.css','client.mjs','dashboard.mjs'].map(f=>['/'+f,readFileSync(root+f)]))
 let host
 const server=createServer(async(req,res)=>{
@@ -42,7 +57,9 @@ const server=createServer(async(req,res)=>{
   if(req.method==='POST'&&path==='/refresh') app.refresh()
   else if(req.method==='POST'&&path==='/open'){
     const id=req.headers['x-message']
-    if(!id||!state.messages.some(m=>m.id===id)) return send(404)
+    const msg=state.messages.find(m=>m.id===id)
+    if(!msg) return send(404)
+    if(msg.folder==='Alerts') return send(404)
     try{await outlook(id);return send(204)}catch{return send(409)}
   }else if(req.method!=='GET'||!['/mail','/status'].includes(path)) return send(404)
   const {messages,...summary}=state
