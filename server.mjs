@@ -5,6 +5,7 @@ import {promisify} from 'node:util'
 import {randomUUID} from 'node:crypto'
 import {monitor} from './dashboard.mjs'
 import {exchangeCode,readSlack,openSlack,SCOPES} from './slack.mjs'
+import {readOpenAlerts} from './jsm.mjs'
 import {fileURLToPath} from 'node:url'
 
 const run=promisify(execFile)
@@ -18,7 +19,9 @@ const clientSecret=process.env.SLACK_CLIENT_SECRET
 const tokenFile=root+'slack-token.json'
 let slack
 try{if(existsSync(tokenFile)) slack=JSON.parse(readFileSync(tokenFile,'utf8'))}catch{}
-
+const jsmConfig=process.env.JIRA_BASE_URL&&process.env.JIRA_USER_EMAIL&&process.env.JIRA_API_TOKEN&&{
+  baseUrl:process.env.JIRA_BASE_URL.replace(/\/$/,''),email:process.env.JIRA_USER_EMAIL,token:process.env.JIRA_API_TOKEN
+}
 async function outlook(id){
   try {
     const args=['-NoProfile','-NonInteractive','-STA','-File',root+'outlook.ps1']
@@ -36,13 +39,25 @@ async function outlook(id){
 async function read(){
   const mail=await outlook()
   const extra={slackClientId:clientId||'',slackConnected:!!slack,slackScopes:SCOPES,slackRedirect}
-  if(!slack) return {...mail,...extra}
-  try{
-    const slackMessages=await readSlack(slack.token)
-    return {...mail,messages:[...mail.messages,...slackMessages],...extra}
-  }catch(e){
-    return {...mail,...extra,error:mail.error||('Slack: '+e.message)}
+  let messages=mail.messages
+  let error=mail.error
+  if(slack){
+    try{
+      const slackMessages=await readSlack(slack.token)
+      messages=[...messages,...slackMessages]
+    }catch(e){
+      error=error||('Slack: '+e.message)
+    }
   }
+  if(jsmConfig){
+    try{
+      const alerts=await readOpenAlerts(jsmConfig)
+      messages=[...messages,...alerts]
+    }catch(e){
+      error=error||('JSM: '+e.message)
+    }
+  }
+  return {...mail,...extra,messages,error}
 }
 const app=monitor(read)
 const files=new Map(['index.html','style.css','client.mjs','dashboard.mjs'].map(f=>['/'+f,readFileSync(root+f)]))
@@ -65,6 +80,7 @@ const server=createServer(async(req,res)=>{
     const id=req.headers['x-message']
     const msg=state.messages.find(m=>m.id===id)
     if(!msg) return send(404)
+    if(msg.folder==='Alerts') return send(404)
     try{
       if(msg.folder==='Slack'){
         const [,channel,ts]=msg.id.split(':')

@@ -10,4 +10,20 @@ The dashboard checks on launch, retries every 15 seconds for the first two minut
 
 Mail metadata is held in memory. The service listens only on the local loopback address and requires a per-launch token. Do not share the startup URL. Restart the launcher to open a new session.
 
+A refresh that finds unread mail plays a short chime and shows an on-screen banner with the current unread count.
+
+## Open Alerts (JSM)
+
+The right-hand column shows currently open alerts from Jira Service Management, refreshed on the same cycle as mail. It's optional: without Jira credentials configured, that column just stays empty.
+
+To enable it, create a `.env` file (git-ignored, never commit it) in the project root with:
+
+```
+JIRA_BASE_URL=https://<your-site>.atlassian.net
+JIRA_USER_EMAIL=you@example.com
+JIRA_API_TOKEN=<a Jira Cloud API token>
+```
+
+Alerts are filtered server-side to currently open, P1–P3, Production/Operations-environment alerts that haven't already been auto-routed to an owner/responder, plus anything from the External NOC integration (see `jsm.mjs` for the exact query). Each alert shows its priority, message, source, and age; this column is view-only (no click-to-open).
+
 Run **node --test** to test with synthetic mail and **node server.mjs --check** to check local access without displaying subjects or senders. The latter exits with code 1 if Outlook is unavailable.

@@ -12,6 +12,8 @@
 <button id="refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>Refresh</button></section>
 <div id="warning" role="alert" hidden></div>
 <div id="toast" role="status" hidden></div>
+<div class="layout">
+<div class="mail-col">
 <section class="cards" aria-label="Filter unread messages">
 <button data-view="" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></svg><span>All unread<strong>—</strong></span></button>
 <button data-view="high"><svg viewBox="0 0 24 24"><path d="M5 21V4q4-2 8 0t7 0v10q-3 2-7 0t-8 0"/></svg><span>High priority<strong>—</strong></span></button>
@@ -26,4 +28,11 @@
 <footer><span id="results"></span><div><button id="prev" aria-label="Previous page">‹</button><span id="page"></span><button id="next" aria-label="Next page">›</button></div></footer>
 </section>
 <div class="sync"><span id="updated">Waiting for first sync</span><span id="clock">Refreshes every 5 minutes</span></div>
+</div>
+<aside class="alerts-col" aria-label="Open alerts">
+<div class="alerts-head"><h2>Open alerts</h2><strong id="alertCount">—</strong></div>
+<div id="alertRows"></div>
+<div id="alertEmpty">Waiting for alerts…</div>
+</aside>
+</div>
 </main></body></html>
