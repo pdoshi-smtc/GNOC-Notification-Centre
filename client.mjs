@@ -1,0 +1,97 @@
+﻿import {select} from './dashboard.mjs'
+const $=id=>document.getElementById(id)
+const token=location.hash.slice(1)||sessionStorage.getItem('access')
+if(token) sessionStorage.setItem('access',token)
+history.replaceState(null,'','/')
+const cards=[...document.querySelectorAll('[data-view]')]
+let data={messages:[]},view='',page=0,loading=false,day=0,lost=false
+const size=40
+const time=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
+async function call(path,method='GET',headers={}){
+ const r=await fetch('/'+path,{method,headers:{Authorization:'Bearer '+token,...headers}})
+ if(!r.ok) throw Error()
+ if(r.status!==204) return r.json()
+}
+function render(){
+ const rows=data.messages
+ day=new Date().setHours(0,0,0,0)
+ for(const b of cards){
+   b.setAttribute('aria-pressed',String(b.dataset.view===view))
+   b.querySelector('strong').textContent=data.updated?select(rows,'','',b.dataset.view,day).length:'—'
+ }
+ const list=select(rows,$('search').value,$('folders').value,view,day)
+ page=Math.max(0,Math.min(page,Math.ceil(list.length/size)-1))
+ const start=page*size
+ $('rows').replaceChildren()
+ for(const m of list.slice(start,start+size)){
+   const row=document.createElement('button')
+   row.className='grid message'
+   row.title='Open in Classic Outlook'
+   const date=m.time?new Date(m.time):null
+   const values=[m.sender||'Unknown sender',m.subject||'(No subject)',m.folder,date?(m.time>=day?time(m.time):date.toLocaleDateString([],{day:'numeric',month:'short',year:'numeric'})):'—']
+   values.forEach((value,i)=>{
+     const el=document.createElement('span')
+     el.textContent=value
+     el.title=i===3&&date?date.toLocaleString():value
+     if(i===0){
+       const avatar=document.createElement('b')
+       avatar.textContent=value.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase()
+       avatar.className='tone'+(value.charCodeAt(0)%4)
+       el.prepend(avatar)
+     }
+     if(i===1&&m.high){el.className='urgent';el.title='High priority · '+value}
+     row.append(el)
+   })
+   row.onclick=async()=>{
+     try{await call('open','POST',{'X-Message':m.id})}
+     catch{alert('Unable to open this message. Refresh the list and check Classic Outlook.')}
+   }
+   $('rows').append(row)
+ }
+ $('empty').hidden=!!list.length
+ $('empty').textContent=!data.updated?(data.busy?'Connecting to Classic Outlook…':'Waiting for Outlook'):rows.length?'No messages match these filters.':'No unread messages in your Inbox or subfolders.'
+ $('results').textContent=list.length?(start+1)+'–'+Math.min(start+size,list.length)+' of '+list.length:''
+ $('page').textContent='Page '+(page+1)
+ $('prev').disabled=!page
+ $('next').disabled=start+size>=list.length
+}
+function status(){
+ const warning=lost?'Local server unavailable. Restart the dashboard launcher.':data.error||(data.offline?'Outlook is offline. Showing cached mail.':'')
+ $('warning').hidden=!warning
+ $('warning').textContent=warning
+ $('status').textContent=warning?'Check connection':data.busy?'Refreshing…':'Connected'
+ $('status').className=warning?'warn':data.busy?'':'ok'
+ $('refresh').disabled=!!data.busy&&!lost
+ $('updated').textContent=data.updated?'Last updated '+new Date(data.updated).toLocaleString():'Waiting for first sync'
+ if(data.folders) $('source').textContent='Inbox and '+(data.folders-1)+' subfolders · Outlook (classic)'
+}
+async function sync(manual=false){
+ if(loading) return
+ loading=true
+ try{
+   const info=await call(manual?'refresh':'status',manual?'POST':'GET')
+   const changed=info.updated!==data.updated
+   if(changed){
+     data=await call('mail')
+     const current=$('folders').value
+     const paths=[...new Set(data.messages.map(m=>m.folder))].sort()
+     $('folders').replaceChildren(new Option('All folders',''),...paths.map(p=>new Option(p,p)))
+     if(paths.includes(current)) $('folders').value=current
+   }else Object.assign(data,info)
+   lost=false
+   if(changed||!data.updated)render()
+ }catch{lost=true}finally{status();loading=false}
+}
+for(const b of cards)b.onclick=()=>{view=b.dataset.view;page=0;render()}
+$('folders').onchange=$('search').oninput=()=>{page=0;render()}
+$('prev').onclick=()=>{page--;render()}
+$('next').onclick=()=>{page++;render()}
+$('refresh').onclick=()=>sync(true)
+setInterval(()=>{
+ const s=Math.max(0,Math.ceil((data.next-Date.now())/1000))
+ $('clock').textContent=lost?'Disconnected':data.busy?'Refreshing…':data.next?'Next refresh in '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):''
+ if(day!==new Date().setHours(0,0,0,0)) render()
+},1000)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()})
+setInterval(()=>sync(),2500)
+sync()
