@@ -7,13 +7,40 @@ const cards=[...document.querySelectorAll('[data-view]')]
 let data={messages:[]},view='',page=0,loading=false,day=0,lost=false
 const size=40
 const time=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
+const rank={P1:1,P2:2,P3:3,P4:4,P5:5}
+function age(ms){
+ const s=Math.max(0,Math.round((Date.now()-ms)/1000))
+ const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60)
+ return d?d+'d '+h+'h ago':h?h+'h '+m+'m ago':m?m+'m ago':'just now'
+}
 async function call(path,method='GET',headers={}){
  const r=await fetch('/'+path,{method,headers:{Authorization:'Bearer '+token,...headers}})
  if(!r.ok) throw Error()
  if(r.status!==204) return r.json()
 }
+function renderAlerts(){
+ const alerts=data.messages.filter(m=>m.folder==='Alerts')
+   .sort((a,b)=>(rank[a.priority]||9)-(rank[b.priority]||9)||b.time-a.time)
+ $('alertCount').textContent=data.updated?alerts.length:'—'
+ $('alertRows').replaceChildren()
+ for(const a of alerts){
+   const card=document.createElement('div')
+   card.className='alert-card '+(a.priority||'')
+   const top=document.createElement('div');top.className='alert-top'
+   const badge=document.createElement('span');badge.className='priority-badge '+(a.priority||'');badge.textContent=a.priority||''
+   const ageEl=document.createElement('span');ageEl.className='alert-age';ageEl.textContent=age(a.time)
+   top.append(badge,ageEl)
+   const msg=document.createElement('div');msg.className='alert-message';msg.textContent=a.subject
+   const src=document.createElement('div');src.className='alert-source';src.textContent=a.source||a.sender
+   card.append(top,msg,src)
+   $('alertRows').append(card)
+ }
+ $('alertEmpty').hidden=!!alerts.length
+ $('alertEmpty').textContent=!data.updated?'Connecting…':'No open alerts.'
+}
 function render(){
- const rows=data.messages
+ const rows=data.messages.filter(m=>m.folder!=='Alerts')
+ renderAlerts()
  day=new Date().setHours(0,0,0,0)
  for(const b of cards){
    b.setAttribute('aria-pressed',String(b.dataset.view===view))
@@ -96,10 +123,11 @@ async function sync(manual=false){
    if(changed){
      data=await call('mail')
      const current=$('folders').value
-     const paths=[...new Set(data.messages.map(m=>m.folder))].sort()
+     const mail=data.messages.filter(m=>m.folder!=='Alerts')
+     const paths=[...new Set(mail.map(m=>m.folder))].sort()
      $('folders').replaceChildren(new Option('All folders',''),...paths.map(p=>new Option(p,p)))
      if(paths.includes(current)) $('folders').value=current
-     if(data.messages.length) notify(data.messages.length)
+     if(mail.length) notify(mail.length)
    }else Object.assign(data,info)
    lost=false
    if(changed||!data.updated)render()

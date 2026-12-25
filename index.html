@@ -12,11 +12,12 @@
 <button id="refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>Refresh</button></section>
 <div id="warning" role="alert" hidden></div>
 <div id="toast" role="status" hidden></div>
+<div class="layout">
+<div class="mail-col">
 <section class="cards" aria-label="Filter unread messages">
 <button data-view="" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></svg><span>All unread<strong>—</strong></span></button>
 <button data-view="high"><svg viewBox="0 0 24 24"><path d="M5 21V4q4-2 8 0t7 0v10q-3 2-7 0t-8 0"/></svg><span>High priority<strong>—</strong></span></button>
 <button data-view="today"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h3"/></svg><span>Received today<strong>—</strong></span></button>
-<button data-view="alerts"><svg viewBox="0 0 24 24"><path d="M12 2 2 20h20Z"/><path d="M12 9v5"/><circle cx="12" cy="17" r="0.1"/></svg><span>Open alerts<strong>—</strong></span></button>
 </section>
 <section class="panel">
 <div class="tools"><label><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="search" type="search" aria-label="Search mail" placeholder="Search sender or subject"></label>
@@ -26,4 +27,11 @@
 <footer><span id="results"></span><div><button id="prev" aria-label="Previous page">‹</button><span id="page"></span><button id="next" aria-label="Next page">›</button></div></footer>
 </section>
 <div class="sync"><span id="updated">Waiting for first sync</span><span id="clock">Refreshes every 5 minutes</span></div>
+</div>
+<aside class="alerts-col" aria-label="Open alerts">
+<div class="alerts-head"><h2>Open alerts</h2><strong id="alertCount">—</strong></div>
+<div id="alertRows"></div>
+<div id="alertEmpty">Waiting for alerts…</div>
+</aside>
+</div>
 </main></body></html>

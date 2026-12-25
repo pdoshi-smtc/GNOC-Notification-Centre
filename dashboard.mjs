@@ -1,7 +1,7 @@
 ﻿export function select(rows,query='',folder='',filter='',today=0){
   const q=query.trim().toLowerCase()
   return rows.filter(m=>(!folder||m.folder===folder)
-    &&(filter!=='high'||m.high)&&(filter!=='today'||m.time>=today)&&(filter!=='alerts'||m.folder==='Alerts')
+    &&(filter!=='high'||m.high)&&(filter!=='today'||m.time>=today)
     &&(m.sender+' '+m.subject).toLowerCase().includes(q))
     .sort((a,b)=>b.time-a.time)
 }
