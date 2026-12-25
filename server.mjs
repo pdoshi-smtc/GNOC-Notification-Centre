@@ -1,14 +1,24 @@
 ﻿import {createServer} from 'node:http'
-import {readFileSync} from 'node:fs'
+import {readFileSync,writeFileSync,existsSync} from 'node:fs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {randomUUID} from 'node:crypto'
 import {monitor} from './dashboard.mjs'
+import {exchangeCode,readSlack,openSlack,SCOPES} from './slack.mjs'
 import {fileURLToPath} from 'node:url'
 
 const run=promisify(execFile)
 const root=fileURLToPath(new URL('.',import.meta.url))
 const token=randomUUID()
+try{process.loadEnvFile(root+'.env')}catch{}
+const slackPort=53682
+const slackRedirect='http://127.0.0.1:'+slackPort+'/slack/callback'
+const clientId=process.env.SLACK_CLIENT_ID
+const clientSecret=process.env.SLACK_CLIENT_SECRET
+const tokenFile=root+'slack-token.json'
+let slack
+try{if(existsSync(tokenFile)) slack=JSON.parse(readFileSync(tokenFile,'utf8'))}catch{}
+
 async function outlook(id){
   try {
     const args=['-NoProfile','-NonInteractive','-STA','-File',root+'outlook.ps1']
@@ -23,7 +33,18 @@ async function outlook(id){
       'Could not read Outlook. Check the desktop connection and local PowerShell permissions, then refresh.')
   }
 }
-const app=monitor(outlook)
+async function read(){
+  const mail=await outlook()
+  const extra={slackClientId:clientId||'',slackConnected:!!slack,slackScopes:SCOPES,slackRedirect}
+  if(!slack) return {...mail,...extra}
+  try{
+    const slackMessages=await readSlack(slack.token)
+    return {...mail,messages:[...mail.messages,...slackMessages],...extra}
+  }catch(e){
+    return {...mail,...extra,error:mail.error||('Slack: '+e.message)}
+  }
+}
+const app=monitor(read)
 const files=new Map(['index.html','style.css','client.mjs','dashboard.mjs'].map(f=>['/'+f,readFileSync(root+f)]))
 let host
 const server=createServer(async(req,res)=>{
@@ -42,12 +63,33 @@ const server=createServer(async(req,res)=>{
   if(req.method==='POST'&&path==='/refresh') app.refresh()
   else if(req.method==='POST'&&path==='/open'){
     const id=req.headers['x-message']
-    if(!id||!state.messages.some(m=>m.id===id)) return send(404)
-    try{await outlook(id);return send(204)}catch{return send(409)}
+    const msg=state.messages.find(m=>m.id===id)
+    if(!msg) return send(404)
+    try{
+      if(msg.folder==='Slack'){
+        const [,channel,ts]=msg.id.split(':')
+        await openSlack(slack.team,channel,ts)
+      }else await outlook(id)
+      return send(204)
+    }catch{return send(409)}
   }else if(req.method!=='GET'||!['/mail','/status'].includes(path)) return send(404)
   const {messages,...summary}=state
   send(200,JSON.stringify(path==='/mail'?state:summary),'application/json')
 })
+const slackServer=clientId&&clientSecret&&createServer(async(req,res)=>{
+  const end=(status,body)=>{res.writeHead(status,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(body)}
+  if(req.headers.host!=='127.0.0.1:'+slackPort) return end(403)
+  const url=new URL(req.url,'http://x')
+  if(req.method!=='GET'||url.pathname!=='/slack/callback') return end(404)
+  const code=url.searchParams.get('code')
+  if(!code) return end(400,'Missing code.')
+  try{
+    slack=await exchangeCode(clientId,clientSecret,code,slackRedirect)
+    writeFileSync(tokenFile,JSON.stringify(slack))
+    app.refresh()
+    end(200,'<title>Slack connected</title>Slack connected. You can close this tab and return to the dashboard.')
+  }catch{end(500,'Could not connect Slack. Close this tab and try again from the dashboard.')}
+}).listen(slackPort,'127.0.0.1')
 server.listen(0,'127.0.0.1',()=>{
   host='127.0.0.1:'+server.address().port
   console.log('Local Outlook dashboard running. Keep this window open. Press Ctrl+C to stop.')
@@ -58,7 +100,7 @@ server.listen(0,'127.0.0.1',()=>{
       const data=await (await fetch('http://'+host+'/mail',{headers})).json()
       console.log({unauthorized:blocked.status,folders:data.folders,count:data.messages.length,offline:data.offline,error:data.error})
       if(data.error||blocked.status!==403) process.exitCode=1
-    }).finally(()=>{app.stop();server.close()})
+    }).finally(()=>{app.stop();server.close();slackServer&&slackServer.close()})
   }else execFile('rundll32.exe',['url.dll,FileProtocolHandler',url],{windowsHide:true},err=>{
     if(err) console.log('Open this private URL in your browser',url)
   })

@@ -64,6 +64,31 @@ function status(){
  $('refresh').disabled=!!data.busy&&!lost
  $('updated').textContent=data.updated?'Last updated '+new Date(data.updated).toLocaleString():'Waiting for first sync'
  if(data.folders) $('source').textContent='Inbox and '+(data.folders-1)+' subfolders · Outlook (classic)'
+ const link=$('slackConnect')
+ link.hidden=!data.slackClientId||data.slackConnected
+ if(!link.hidden) link.href='https://slack.com/oauth/v2/authorize?client_id='+data.slackClientId+'&user_scope='+data.slackScopes+'&redirect_uri='+encodeURIComponent(data.slackRedirect)
+}
+function beep(){
+ try{
+   const ctx=new (window.AudioContext||window.webkitAudioContext)()
+   const o=ctx.createOscillator(),g=ctx.createGain()
+   o.frequency.value=880
+   o.connect(g);g.connect(ctx.destination)
+   g.gain.setValueAtTime(.2,ctx.currentTime)
+   g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.3)
+   o.start();o.stop(ctx.currentTime+.3)
+ }catch{}
+}
+function notify(count){
+ beep()
+ const el=$('toast')
+ el.hidden=false
+ el.textContent=count+' mail'+(count===1?'':'s')+' unread'
+ el.style.animation='none'
+ el.offsetHeight
+ el.style.animation=''
+ clearTimeout(notify.t)
+ notify.t=setTimeout(()=>{el.hidden=true},4000)
 }
 async function sync(manual=false){
  if(loading) return
@@ -77,6 +102,7 @@ async function sync(manual=false){
      const paths=[...new Set(data.messages.map(m=>m.folder))].sort()
      $('folders').replaceChildren(new Option('All folders',''),...paths.map(p=>new Option(p,p)))
      if(paths.includes(current)) $('folders').value=current
+     if(data.messages.length) notify(data.messages.length)
    }else Object.assign(data,info)
    lost=false
    if(changed||!data.updated)render()
