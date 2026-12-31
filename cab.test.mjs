@@ -244,3 +244,121 @@ test('Skylo times come only from the mail body/image, never the subject; images 
   assert.match(content[0].text,/2 image\(s\) from the email body/)
   assert.deepEqual(content.slice(1).map(c=>[c.type,c.source.media_type,c.source.data]),[['image','image/png','UE5H'],['image','image/png','UE5H']])
 })
+
+// ---------- review fixes ----------
+
+test('#12 ISO 8601 date-times keep their time and zone',()=>{
+  assert.equal(iso(parseDate('2026-11-15T19:00:00Z')),'2026-11-15T19:00')
+  assert.equal(iso(parseDate('2026-11-15T19:00:00.000Z')),'2026-11-15T19:00')
+  assert.equal(iso(parseDate('2026-11-15T19:00:00+01:00')),'2026-11-15T18:00')
+})
+
+test('#1 Claude CLI: finds claude.exe from npm, the native installer or PATH; no long or empty argument is lost',async()=>{
+  const {findCli,cliArgs}=await import('./claude-fill.mjs')
+  const has=set=>p=>set.has(p.replace(/\//g,'\\'))
+  const env={APPDATA:'C:\\U\\AppData\\Roaming',USERPROFILE:'C:\\U',PATH:'C:\\tools;C:\\bin'}
+  assert.match(findCli(env,has(new Set(['C:\\U\\.local\\bin\\claude.exe']))),/\.local[\\/]bin[\\/]claude\.exe$/)
+  assert.match(findCli(env,has(new Set(['C:\\bin\\claude.exe']))),/^C:\\bin[\\/]claude\.exe$/)
+  assert.equal(findCli(env,()=>false),'claude')
+  assert.equal(findCli({...env,CAB_CLAUDE_CLI:'D:\\x\\claude.exe'},()=>false),'D:\\x\\claude.exe')
+  const exe=cliArgs({model:'sonnet',systemFile:'C:\\t\\sp.txt',shell:false}),cmd=cliArgs({model:'sonnet',systemFile:'C:\\t\\sp.txt',shell:true})
+  assert.equal(exe[exe.indexOf('--tools')+1],'')
+  assert.equal(cmd[cmd.indexOf('--tools')+1],'""')                                  // survives cmd.exe
+  assert.ok(exe.includes('--system-prompt-file')&&!exe.includes('--system-prompt'))
+  assert.ok(cmd.every(a=>!/\s/.test(a)||a==='""'))                                   // nothing for cmd to split
+})
+
+test('#3 an Emergency CAB stays Emergency after Claude writes the description',async()=>{
+  const {mergeAi}=await import('./claude-fill.mjs')
+  const entry={partner:'Rogers For Business',kind:'Emergency',ticket:'P01261106',mail:{subject:'x'},summary:'Rogers For Business: Emergency Maintenance on X -- P01261106',
+    fields:{customfield_10044:'2027-01-12T05:00:00.000Z',customfield_10045:'2027-01-12T06:00:00.000Z'}}
+  const m=mergeAi(entry,{...aiAnswer,type:'Unplanned outage repair',partnerTicket:'P01261106',startUtc:null,endUtc:null},rules)
+  assert.match(m.summary,/^Rogers For Business: Emergency Maintenance on /)
+})
+
+function fakeJira(over={}){
+  const calls={create:0,lookups:[]}
+  return {calls,jira:{baseUrl:'x',myself:async()=>({accountId:'me'}),
+    findByPartnerTicket:async t=>{ calls.lookups.push(t); return over.existing?.[t]||[] },
+    createIssue:async()=>{ calls.create++; await new Promise(r=>setTimeout(r,20)); return 'GNOC-'+calls.create },attach:async()=>{}}}
+}
+const skyloMail={from:'Skylo NOC <noc-team@skylo.tech>',subject:'Planned Network Maintenance Notification - Dec 29, 2026; 17:00 UTC.',
+  text:'Dear Team,\nApproved a Change Request to commence the software upgrades across our network.',time:1}
+
+test('#2 a late Claude result never overwrites a newer draft',async()=>{
+  const {cabService}=await import('./cab-service.mjs')
+  let release
+  const gate=new Promise(r=>{ release=r })
+  let first=true
+  const ai={available:async()=>true,fill:async()=>{ if(first){ first=false; await gate; return {...aiAnswer,activityTitle:'Old Answer'} } return {...aiAnswer,activityTitle:'New Answer'} }}
+  const {jira}=fakeJira()
+  const svc=cabService({rules,jira,ai,readBody:async()=>({})})
+  const e=await svc.addMail({from:'noc@newcarrier.example',subject:'Planned maintenance on core router',text:'Start Time: 2027-01-20 22:00 UTC\nEnd Time: 2027-01-21 02:00 UTC'},{source:'paste',partner:'CarrierA'})
+  await new Promise(r=>setTimeout(r,5))                                              // first fill is now waiting
+  await svc.setPartner(e.id,'CarrierB')                                              // user re-drafts meanwhile
+  release(); await svc.idle()
+  const v=svc.view(e.id)
+  assert.equal(v.partner,'CarrierB')
+  assert.match(v.summary,/^CarrierB: .*New Answer/)
+})
+
+test('#4 a ticket number only Claude found still gets the duplicate-CAB check',async()=>{
+  const {cabService}=await import('./cab-service.mjs')
+  const {jira,calls}=fakeJira({existing:{'SKY-123':[{key:'GNOC-777',status:'Open'}]}})
+  const ai={available:async()=>true,fill:async()=>({...aiAnswer,partnerTicket:'SKY-123',startUtc:'2026-12-29T17:00Z',endUtc:'2026-12-29T20:00Z'})}
+  const svc=cabService({rules,jira,ai,readBody:async()=>skyloMail})
+  await svc.scan([{id:'s',folder:'Inbox',email:'noc-team@skylo.tech',subject:skyloMail.subject,time:1}]); await svc.idle()
+  const v=svc.view('s')
+  assert.equal(v.ticket,'SKY-123')
+  assert.deepEqual(v.existing.map(x=>x.key),['GNOC-777'])
+  assert.deepEqual(calls.lookups,['SKY-123'])
+})
+
+test('#5 the scan runs one at a time and a mail that cannot be opened is retried later, not on every refresh',async()=>{
+  const {cabService}=await import('./cab-service.mjs')
+  let t=0,reads=0
+  const svc=cabService({rules,jira:fakeJira().jira,now:()=>t,readBody:async()=>{ reads++; throw Error('locked') }})
+  const msg=[{id:'x',folder:'Inbox',email:'orange.support@orange.com',subject:orange.subject,time:1}]
+  const p1=svc.scan(msg),p2=svc.scan(msg)                                             // overlapping refreshes
+  assert.equal(p1,p2)
+  await svc.scanIdle()
+  assert.equal(reads,1)
+  await svc.scan(msg); assert.equal(reads,1)                                          // within 5 minutes: skipped
+  t=6*60000; await svc.scan(msg); assert.equal(reads,2)                               // retried after the back-off
+  t=12*60000; await svc.scan(msg); assert.equal(reads,2)                              // next gap is 10 minutes
+})
+
+test('#6 saved mail files are deleted for ignored, created and dismissed mails',async()=>{
+  const {cabService}=await import('./cab-service.mjs')
+  const gone=[]
+  const bodies={o:{...orange,msgPath:'T/o/m.msg'},i:{from:'Colleague <someone@example.com>',subject:'Lunch',text:'x',msgPath:'T/i/m.msg'},d:{...dna,msgPath:'T/d/m.msg'}}
+  const svc=cabService({rules,jira:fakeJira().jira,discard:p=>gone.push(p),readBody:async id=>bodies[id]})
+  await svc.scan([{id:'o',email:'orange.support@orange.com',subject:orange.subject},{id:'i',email:'orange.support@orange.com',subject:orange.subject},{id:'d',email:'efecte-no-reply@dna.fi',subject:dna.subject}])
+  await svc.create('o',{verified:true})
+  svc.dismiss('d')
+  // "i" looked like an Orange notice in the list but its body is not a partner mail: ignored, and its files deleted at once
+  assert.deepEqual(gone.sort(),['T/d/m.msg','T/i/m.msg','T/o/m.msg'])
+})
+
+test('#7 two Create clicks for the same draft make one Jira issue',async()=>{
+  const {cabService}=await import('./cab-service.mjs')
+  const {jira,calls}=fakeJira()
+  const svc=cabService({rules,jira,readBody:async()=>orange})
+  await svc.scan([{id:'o',email:'orange.support@orange.com',subject:orange.subject}])
+  const results=await Promise.allSettled([svc.create('o',{verified:true}),svc.create('o',{verified:true})])
+  assert.equal(calls.create,1)
+  assert.deepEqual(results.map(r=>r.status).sort(),['fulfilled','rejected'])
+  assert.match(results.find(r=>r.status==='rejected').reason.message,/already being created/)
+})
+
+test('#8 Claude is re-checked: installing it later works without a restart',async()=>{
+  const {cabService}=await import('./cab-service.mjs')
+  let installed=false,t=0
+  const ai={available:async()=>installed,fill:async()=>aiAnswer}
+  const svc=cabService({rules,jira:fakeJira().jira,ai,now:()=>t,readBody:async()=>orange})
+  await svc.scan([{id:'o',email:'orange.support@orange.com',subject:orange.subject}])
+  assert.equal(svc.view('o').ai.status,'off')
+  installed=true
+  await svc.refill('o'); await svc.idle()                                             // Re-write checks again
+  assert.equal(svc.view('o').ai.status,'done')
+})
