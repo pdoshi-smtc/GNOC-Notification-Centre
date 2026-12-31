@@ -1,5 +1,5 @@
 {
-  "_doc": "Rules for automatic External CAB drafts. See ANALYSIS.md. Regexes are JavaScript, case-insensitive, matched against the mail's plain text (HTML converted). 'tz' is an IANA zone used when the mail gives local time without an offset; 'UTC' when the mail already gives UTC/GMT.",
+  "_doc": "Rules for automatic External CAB drafts (see ANALYSIS.md). Regexes are JavaScript, case-insensitive, run on 'subject + newline + plain-text body'. Templates use {field|filter} placeholders; fields come from 'fields', plus partner, subject, ticket, kind (Planned/Emergency), start, end, day, duration. Filters: title, cap, line, sentence, short, en (English part after ' / '), nodot. 'tz' is the IANA zone for times given without a zone. 'exclude' / 'review' match the subject unless scope is 'text'.",
   "fixed": {
     "project": "GNOC",
     "issuetype": "Change",
@@ -22,8 +22,31 @@
     "plannedEnd": "customfield_10045",
     "requestType": "customfield_10010"
   },
+  "updates": {
+    "_doc": "A mail matching a partner 'update' pattern is a follow-up (rescheduled / cancelled / modified). No CAB is drafted: the dashboard looks up the existing GNOC ticket by partner ticket number and tells the user its key and what changed.",
+    "action": "notify"
+  },
   "emergency": "\\b(emergency|unplanned|urgent)\\b",
-  "upgrade": "\\b(software|firmware) (upgrade|update)\\b|\\brelease\\b|\\bhotfix\\b",
+  "upgrade": "\\b(software|firmware|platform) (upgrade|update)\\b|\\brelease\\b|\\bhotfix\\b|\\bpäivitys\\b",
+  "title": "{subject|short}",
+  "template": {
+    "type": "{kind} Maintenance",
+    "nature": "{nature|line}",
+    "cause": "{cause|line}",
+    "geo": "{location|line}",
+    "platform": "{platform|line}",
+    "equipment": "{equipment|line}",
+    "services": "{services|line}",
+    "activity": "{details|line}",
+    "serviceImpact": "{impact|line}",
+    "trafficImpact": "{traffic|line}",
+    "customerImpact": "{customer|line}",
+    "actionRequired": "No",
+    "remarks": [
+      "Maintenance notification received from {partner}.",
+      "{partner} reference: {ticket}."
+    ]
+  },
   "partners": [
     {
       "name": "DNA",
@@ -34,19 +57,42 @@
         "from": [
           "dna.fi"
         ],
-        "subject": "Advance notice, .*CT\\d+"
+        "subject": "Advance notice|CT\\d{6}"
       },
       "ticket": "TICKET ID:\\s*(CT\\d+)",
-      "extraIds": {
-        "Change ID": "CHANGE ID:\\s*(\\S+)"
+      "ids": {
+        "Change ID": "{changeId}"
       },
-      "start": "BREAK START TIME:.*?/\\s*(\\d{1,2}\\.\\d{1,2}\\.\\d{4} \\d{1,2}[:.]\\d{2}) UTC",
-      "end": "BREAK END TIME:.*?/\\s*(\\d{1,2}\\.\\d{1,2}\\.\\d{4} \\d{1,2}[:.]\\d{2}) UTC",
-      "dateFormat": "D.M.YYYY HH:mm",
+      "start": "BREAK START TIME:[^\\n]*?/\\s*(\\d{1,2}\\.\\d{1,2}\\.\\d{4} \\d{1,2}[:.]\\d{2}) UTC",
+      "end": "BREAK END TIME:[^\\n]*?/\\s*(\\d{1,2}\\.\\d{1,2}\\.\\d{4} \\d{1,2}[:.]\\d{2}) UTC",
       "tz": "UTC",
-      "geo": "Finland",
-      "activity": "Tiedoksi:\\s*(.+)$",
-      "details": "DETAILS:\\s*([\\s\\S]+?)(?:This is an automatic email|$)",
+      "fields": {
+        "changeId": "CHANGE ID:\\s*(\\S+)",
+        "heading": "Tiedoksi:\\s*([^\\n]+)",
+        "details": "DETAILS:\\s*([\\s\\S]+?)(?:This is an automatic email|$)",
+        "english": "DETAILS:[\\s\\S]*?/\\s*([A-Z][^\\n]*(?:\\n(?!This is an automatic)[^\\n]+)*)"
+      },
+      "translate": {
+        "päivitys": "Software Upgrade",
+        "DNA Vaihdepalvelu, DNA Virtual PBX": "DNA Virtual PBX Background Server Update",
+        "huoltotyö": "Maintenance",
+        "Viestikeskusten": "Short Message Centers"
+      },
+      "title": "{heading|en|title}",
+      "template": {
+        "nature": "{heading|en|title}",
+        "cause": "Scheduled maintenance by DNA (Information / Advance notice)",
+        "geo": "Finland",
+        "platform": "{heading|en|title}",
+        "activity": "{english|sentence}",
+        "serviceImpact": "{english|rest}",
+        "customerImpact": "No customer impact expected",
+        "remarks": [
+          "Advance notice received from DNA (DNA Palvelunhallintakeskus).",
+          "DNA ticket: {ticket}, change: {changeId}.",
+          "DNA gives times in EET and UTC; UTC used here."
+        ]
+      },
       "defaults": {
         "systemImpact": "Minor / Localized",
         "customerImpact": "No Impact",
@@ -56,15 +102,17 @@
       "exclude": [
         {
           "pattern": "\\bSOM\\b|Service Order Management",
+          "scope": "text",
           "reason": "DNA provisioning (SOM / SOM EOC) does not affect our production network."
         },
         {
           "pattern": "EMD repair batch",
-          "reason": "EMD repair batch installation does not affect our production network."
+          "scope": "text",
+          "reason": "EMD repair batch installation of DNA does not affect our production network."
         },
         {
           "pattern": "KeyCom",
-          "reason": "DNA KeyCom / Espoo KeyCom applications are not used."
+          "reason": "Maintenance break in DNA KeyCom / Espoo KeyCom applications: not used by us (External parties maintenance page)."
         }
       ]
     },
@@ -78,22 +126,38 @@
         "from": [
           "orange.com"
         ],
-        "subject": "RLCOR4|Espace Operateur|Orange"
+        "subject": "RLCOR4|Espace Op|maintenance|travaux"
       },
       "ticket": "N°\\s*(T\\d{9})|;(T\\d{9});",
-      "start": "Beginning:\\s*\\w+ (\\d{1,2}/\\w{3}/\\d{4} at \\d{1,2}:\\d{2}) \\(UTC ?([+-]) ?(\\d{2}):(\\d{2}) ?\\)",
-      "end": "End:\\s*\\w+ (\\d{1,2}/\\w{3}/\\d{4} at \\d{1,2}:\\d{2}) \\(UTC ?([+-]) ?(\\d{2}):(\\d{2}) ?\\)",
-      "dateFormat": "D/MMM/YYYY [at] HH:mm",
-      "tz": "offset-in-mail",
-      "geo": "France",
-      "labelsFields": {
-        "type": "Type:\\s*(.+)",
-        "nature": "Nature:\\s*(.+)",
-        "cause": "Cause:\\s*(.+)",
-        "duration": "Duration:\\s*(.*)",
-        "impact": "Impact:\\s*(.+)",
-        "services": "Number of impacted services:\\s*(\\d+)",
-        "comment": "Comment for operator affected by traffic:\\s*([\\s\\S]+?)The services concerned"
+      "start": "Beginning:\\s*\\w+ (\\d{1,2}/\\w{3}/\\d{4} at \\d{1,2}:\\d{2} \\(UTC ?[+-] ?\\d{2}:\\d{2})",
+      "end": "\\bEnd:\\s*\\w+ (\\d{1,2}/\\w{3}/\\d{4} at \\d{1,2}:\\d{2} \\(UTC ?[+-] ?\\d{2}:\\d{2})",
+      "tz": "Europe/Paris",
+      "fields": {
+        "type": "\\bType:\\s*([^\\n]+)",
+        "nature": "Nature:\\s*([^\\n]+)",
+        "cause": "Cause:\\s*([^\\n]+)",
+        "workDuration": "Duration:[ \\t]*([^\\n]*)",
+        "impact": "Impact:\\s*([^\\n]+)",
+        "serviceCount": "Number of impacted services:\\s*(\\d+)",
+        "comment": "Comment for operator affected by traffic:\\s*([\\s\\S]+?)(?:The services concerned|Thanks for)",
+        "product": "\\n(ORT-[^\\n]+)"
+      },
+      "title": "{cause|title} ({nature})",
+      "template": {
+        "type": "{kind} Maintenance ({type})",
+        "geo": "France",
+        "platform": "Orange Mobile Network",
+        "services": "{product|line} ({serviceCount} impacted service)",
+        "activity": "Orange will perform {cause|line} ({nature}) on its network. Operator comment: {comment|short}",
+        "serviceImpact": "{impact} (Orange classification)",
+        "trafficImpact": "Orange classifies the impact as {impact}",
+        "customerImpact": "{comment|short}",
+        "remarks": [
+          "Maintenance notification received from Orange (CSC OWF Limoges).",
+          "Orange reference: {ticket}.",
+          "Actual work duration stated by Orange: {workDuration}.",
+          "For more information, contact Orange (programmes.travaux@orange.com)."
+        ]
       },
       "byImpact": {
         "Mini-failure": {
@@ -118,17 +182,24 @@
       "exclude": [
         {
           "pattern": "A2P SMS",
+          "scope": "text",
           "reason": "We do not have SMPP connections to Orange (GNOC-4407)."
         },
         {
-          "pattern": "E ?SAV.*FTP|FTP service",
+          "pattern": "FTP service|EEP for FTP",
+          "scope": "text",
           "reason": "We do not subscribe to Orange FTP services / E-SAV product."
         }
       ],
       "review": [
         {
           "pattern": "E ?SAV",
+          "scope": "text",
           "reason": "Planned maintenance on the E-SAV platform can get an external CAB (where GNOC opens tickets to Orange_901)."
+        },
+        {
+          "pattern": "Espace Op",
+          "reason": "Orange wholesale portal (Espace Opérateur) release, in French: check whether it affects us."
         }
       ]
     },
@@ -144,15 +215,33 @@
         "subject": "Lumen Scheduled Maintenance #"
       },
       "ticket": "Scheduled Maintenance #:\\s*(\\d+)",
-      "update": ",\\s*(Modification|Postponed|Cancel+ed|Completed)\\b",
-      "start": "(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}) GMT",
-      "end": "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} GMT \\(Greenwich Mean Time\\)\\s*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}) GMT",
-      "dateFormat": "YYYY-MM-DD HH:mm",
+      "update": ",\\s*(Modification|Postponed|Cancel+ed|Rescheduled)\\b",
+      "window": "(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}) GMT[\\s\\S]{0,60}?(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}) GMT",
       "tz": "UTC",
-      "labelsFields": {
+      "fields": {
+        "nature": "nature of this work is to ([^.]+?)(?: and is required|\\.)",
+        "designation": "designated as (\\w+)",
+        "location": "Maintenance Location\\(s\\):\\s*([^\\n]+)",
         "summary": "Summary:\\s*([\\s\\S]+?)Lumen would like",
-        "location": "Maintenance Location\\(s\\):\\s*(.+)",
-        "impactType": "\\b(Outage|Hard Down|Switch Hit|Reroute)\\b\\s+(\\d+\\s*(?:hour|minute)s?)"
+        "circuit": "SIERRA WIRELESS[^\\n]*?\\s(\\d{6,})\\s",
+        "impact": "\\b(Outage|Hard Down|Switch Hit|Reroute|No Expected Impact)\\b[^\\n]*?(\\d+ (?:hours?|minutes?|mins?))"
+      },
+      "title": "{nature|title} ({location|title})",
+      "template": {
+        "type": "{kind} Maintenance (designated {designation})",
+        "nature": "{nature|cap}",
+        "cause": "{summary|sentence}",
+        "platform": "Lumen transport network",
+        "services": "Circuit {circuit}",
+        "activity": "{summary|line}",
+        "serviceImpact": "{impact}",
+        "trafficImpact": "Traffic on circuit {circuit} may be interrupted within the window ({impact})",
+        "customerImpact": "No customer impact expected (circuits are redundant)",
+        "remarks": [
+          "Scheduled maintenance received from Lumen.",
+          "Lumen reference: {ticket}.",
+          "Alternate window(s) in the notice: {alternates}."
+        ]
       },
       "defaults": {
         "systemImpact": "Minor / Localized",
@@ -173,20 +262,34 @@
         "subject": "\\(CN:\\d+-\\d+\\)"
       },
       "ticket": "\\b(CN:\\d+-\\d+)",
-      "update": "\\b(Interim|Final)\\b(?!.*Initial)|CN:\\d+-[2-9]",
-      "start": "Start Date/Time \\(\\s*(GMT|EST|EDT)\\s*\\)\\s*:\\s*(.+)",
-      "end": "End Date/Time \\(\\s*(GMT|EST|EDT)\\s*\\)\\s*:\\s*(.+)",
-      "dateFormat": [
-        "YYYY-MM-DD HH:mm",
-        "MMMM D YYYY h:mm A"
-      ],
-      "tz": "label-in-mail",
-      "labelsFields": {
-        "customerImpact": "Customer Impact\\s*\\|?\\s*([\\s\\S]+?)Impacted Products",
-        "products": "Impacted Products\\s*\\|?\\s*([^\\n]+)",
-        "notes": "Notes\\s*\\|?\\s*([\\s\\S]+?)Timestamp",
-        "duration": "Expected Duration\\s*\\|?\\s*([^\\n|]+)",
-        "circuit": "Circuit ID:\\s*(\\S+)"
+      "update": "\\bInterim\\b|\\(CN:\\d+-[2-9]\\)|\\bFinal\\b(?!.*Initial)",
+      "start": "Start Date/Time \\(\\s*(GMT|EST|EDT)\\s*\\)\\s*:\\s*([^\\n|]+)",
+      "end": "\\bEnd Date/Time \\(\\s*(GMT|EST|EDT)\\s*\\)\\s*:\\s*([^\\n|]+)",
+      "tz": "UTC",
+      "fields": {
+        "customer": "Customer Impact\\s*\\|?\\s*([\\s\\S]+?)\\|?\\s*Impacted Products",
+        "products": "Impacted Products\\s*\\|?\\s*([^\\n|]+?),?\\s*(?:\\n|\\||$)",
+        "notes": "Notes\\s*\\|?\\s*([\\s\\S]+?)\\|?\\s*Timestamp",
+        "expected": "Expected Duration\\s*\\|?\\s*([^\\n|]+)",
+        "circuit": "Circuit ID:\\s*(\\S+)",
+        "source": "Planned Maintenance Source\\s*\\|?\\s*(\\w+)",
+        "customerOnly": "Customer Impact\\s*\\|?\\s*([^.|\\n]+\\.)"
+      },
+      "title": "{products|title} Maintenance",
+      "template": {
+        "nature": "{products|title} Maintenance",
+        "cause": "Planned maintenance (source: {source})",
+        "platform": "{products|title}",
+        "equipment": "Circuit ID {circuit}",
+        "services": "{products|title}",
+        "activity": "{notes|short}||{customer|line}",
+        "serviceImpact": "{customer|line}",
+        "customerImpact": "{customerOnly}",
+        "remarks": [
+          "Maintenance notification received from Syniverse.",
+          "Syniverse reference: {ticket}.",
+          "Expected duration stated by Syniverse: {expected}."
+        ]
       },
       "byProduct": {
         "IPX|SPONSORED ROAMING": {
@@ -212,7 +315,7 @@
       },
       "exclude": [
         {
-          "pattern": "Impacted Products\\s*\\|?\\s*(INTER-?CARRIER (MMS|SMS)|OCSMS|PMG|SMS-INTERWORKING|MMS IP|SMS-?IP|MES IMN)",
+          "pattern": "INTER-?CARRIER (MMS|SMS)|OCSMS|\\bPMG\\b|SMS-INTERWORKING|MMS IP|SMS-?IP|MES IMN",
           "reason": "We do not use Syniverse's SMS/MMS (MES) service; we use Infobip."
         },
         {
@@ -223,7 +326,7 @@
       "review": [
         {
           "pattern": "\\b(GRX|Firewall|BGP)\\b",
-          "reason": "IPX/GRX, firewall, BGP: CAB only if in Syniverse's Chicago or Dallas data centers."
+          "reason": "IPX/GRX, firewall, BGP: external change ticket only for Syniverse's Chicago or Dallas data centers."
         }
       ]
     },
@@ -239,21 +342,37 @@
         "subject": "Maintenance"
       },
       "ticket": null,
-      "update": "Updated Notification|Closure|Completed",
-      "start": "Notification - (\\w+ \\d{1,2}, \\d{4}); (\\d{1,2}:\\d{2}) UTC",
+      "update": "Updated Notification|Closure|Completed|Cancel",
+      "start": "(\\w{3,9} \\d{1,2}, \\d{4}[;,]? \\d{1,2}:\\d{2}) UTC",
       "end": null,
-      "useHtml": true,
       "tz": "UTC",
-      "labelsFields": {
-        "impact": "Summary of Impact:\\s*([\\s\\S]+?)The Skylo NOC will"
+      "fields": {
+        "change": "Change Request to commence (?:the )?([^.]+?)(?: across our network)?\\.",
+        "impact": "Summary of Impact:\\s*([\\s\\S]+?)(?:The Skylo NOC will|For further details)",
+        "region": "Activity Notification - (.+?) - \\w{3,9} \\d"
+      },
+      "title": "{change|title}",
+      "template": {
+        "nature": "{change|cap}",
+        "cause": "Change Request approved by Skylo Network Operations Management",
+        "geo": "{region}",
+        "platform": "Skylo satellite network",
+        "activity": "{change|cap}",
+        "serviceImpact": "{impact|short}",
+        "trafficImpact": "{impact|line}",
+        "customerImpact": "No customer impact expected",
+        "remarks": [
+          "Maintenance notification received from Skylo NOC.",
+          "End time and affected regions are only in the image in Skylo's mail: check them there.",
+          "Skylo will send a closure notification after the window."
+        ]
       },
       "defaults": {
         "systemImpact": "Minor / Localized",
         "customerImpact": "No Impact",
         "changeRisk": "Low",
         "customerNotificationRequired": "No"
-      },
-      "_todo": "End time and region are in the HTML 'Change notification' table; finalize after reading the HTML bodies."
+      }
     },
     {
       "name": "BICS",
@@ -264,17 +383,35 @@
         "from": [
           "bics.com"
         ],
-        "subject": "BICS .*Maintenance \\[MTT"
+        "subject": "BICS .*Maintenance"
       },
-      "ticket": "\\[(MTT \\d{4}-\\d+)\\]",
-      "start": "Start time of the event \\(UTC\\)\\s*\\w{3} (\\d{1,2} \\w+ \\d{4} \\d{2}:\\d{2})",
-      "end": "End time of the event \\(UTC\\)\\s*\\w{3} (\\d{1,2} \\w+ \\d{4} \\d{2}:\\d{2})",
-      "dateFormat": "D MMMM YYYY HH:mm",
+      "ticket": "(MTT \\d{4}-\\d+)",
+      "update": "\\b(Update|Reschedul|Cancel|Postpone)",
+      "start": "Start time of the event \\(UTC\\)\\s*(?:\\w{3}\\s+)?(\\d{1,2} \\w+ \\d{4} \\d{2}:\\d{2})",
+      "end": "End time of the event \\(UTC\\)\\s*(?:\\w{3}\\s+)?(\\d{1,2} \\w+ \\d{4} \\d{2}:\\d{2})",
       "tz": "UTC",
-      "labelsFields": {
+      "fields": {
         "description": "Description of the Planned Maintenance:\\s*([\\s\\S]+?)Communication History",
-        "services": "»\\s*([^\\n]+)",
-        "impacted": "(\\S+ \\d+): (Impacted|Not Impacted)"
+        "nature": "BICS will (?:perform|carry out|conduct|execute) (?:an? |the |some )?([^.\\n]+?)(?: in our| on our| at |\\.)",
+        "services": "all:»\\s*([^\\n]+)",
+        "impacted": "all:(\\w[\\w ]+\\d+): Impacted\\b",
+        "location": "(?:in|at) (?:our |the )?([A-Z][\\w ]+? (?:datacenter|data center|DC))",
+        "noimpact": "(No impact is expected[^.]*\\.)"
+      },
+      "title": "{nature|title}",
+      "template": {
+        "nature": "{nature|cap}",
+        "cause": "{description|sentence}",
+        "platform": "BICS network",
+        "services": "{services|line}",
+        "activity": "{description|line}",
+        "serviceImpact": "Impacted: {impacted}||{noimpact}||No listed service marked Impacted",
+        "remarks": [
+          "Planned maintenance notification received from BICS.",
+          "BICS reference: {ticket}."
+        ],
+        "geo": "{location}",
+        "customerImpact": "{noimpact}||See service impact"
       },
       "defaults": {
         "systemImpact": "Moderate / Limited",
@@ -295,17 +432,33 @@
         "subject": "TIS-\\d+-PW\\d+"
       },
       "ticket": "(TIS-\\d+-PW\\d+)",
-      "update": "\\* *RESCHEDULE *\\*|\\* *CANCEL",
-      "start": "MAINTENANCE WINDOW: start (\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}):\\d{2}",
-      "end": "MAINTENANCE WINDOW: end (\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}):\\d{2}",
-      "dateFormat": "YYYY-MM-DD HH:mm",
+      "update": "\\* *(RESCHEDULE|CANCEL\\w*|POSTPONE\\w*) *\\*",
+      "start": "MAINTENANCE WINDOW: start (\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})",
+      "end": "MAINTENANCE WINDOW: end (\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})",
       "tz": "Europe/Rome",
-      "labelsFields": {
-        "capacity": "AFFECTED CAPACITY[^\\n]*?\\)?\\s*(.+)",
-        "location": "LOCALIZATION\\s*(.+)",
-        "platform": "PLATFORM\\s*(.+)",
-        "work": "TYPE OF WORK\\s*(.+)",
-        "remarks": "REMARKS \\[[^\\]]+\\]\\s*([\\s\\S]+?)We apologize"
+      "fields": {
+        "heading": "Sparkle Planned - (?:EMERGENCY )?([^*\\n]+?) - \\*",
+        "capacity": "AFFECTED CAPACITY[^\\n]*?\\)\\s*([^\\n]+)",
+        "location": "LOCALIZATION\\s*([^\\n]+)",
+        "platform": "PLATFORM\\s*([^\\n]+)",
+        "work": "TYPE OF WORK\\s*([^\\n]+)",
+        "remarks": "REMARKS \\[[^\\]]+\\]\\s*([\\s\\S]+?)(?:We apologize|In case of troubles)"
+      },
+      "title": "{heading|title}",
+      "template": {
+        "nature": "{work|title}",
+        "cause": "{heading}",
+        "geo": "{location|title}",
+        "platform": "{platform}",
+        "equipment": "{capacity|cap}",
+        "activity": "{remarks|line}",
+        "serviceImpact": "{capacity|cap}",
+        "trafficImpact": "No traffic impact expected with a geo-redundant architecture",
+        "remarks": [
+          "Maintenance notification received from Sparkle.",
+          "Sparkle reference: {ticket}.",
+          "Sparkle gives times in Rome, Italy time."
+        ]
       },
       "defaults": {
         "systemImpact": "Moderate / Limited",
@@ -326,16 +479,34 @@
         "subject": "Velos IoT"
       },
       "ticket": "\\b(PW\\d{4,})",
-      "update": "has now been cancelled|rescheduled|Maintenance update|Completed",
+      "update": "has now been cancelled|been rescheduled|Maintenance update|\\bCompleted\\b",
+      "updateScope": "text",
       "start": "Start Time:\\s*(\\w+ \\d{1,2}, \\d{4} \\d{2}:\\d{2}) UTC",
       "end": "End Time:\\s*(\\w+ \\d{1,2}, \\d{4} \\d{2}:\\d{2}) UTC",
-      "dateFormat": "MMMM D, YYYY HH:mm",
       "tz": "UTC",
-      "labelsFields": {
-        "service": "Service Impacted:\\s*(.+)",
+      "fields": {
+        "service": "Service Impacted:\\s*([^\\n]+)",
         "change": "Change Summary:\\s*([\\s\\S]+?)Start Time",
-        "impact": "Expected Impact:\\s*([\\s\\S]+?)(?:Start time|We advise)",
-        "components": "Components affected\\s*([\\s\\S]+?)View"
+        "impact": "Expected Impact:\\s*([\\s\\S]+?)(?:Start time|We advise|Components)",
+        "components": "Components affected\\s*\\n([\\s\\S]+?)(?:View |You received)",
+        "reason": "Reason:\\s*([\\s\\S]+?)(?:Service Impacted|Change Summary)",
+        "work": "performing ([^.]+?) on their ([^.]+?) platform",
+        "vwork": "performing ([^.]+?) on their",
+        "vplatform": "on their ([^.]+?) platform"
+      },
+      "title": "{vplatform} – {vwork|title}||{service|title}",
+      "template": {
+        "nature": "{vwork|cap} on {vplatform}||{change|sentence}",
+        "cause": "{reason|sentence}||Planned work by Velos IoT",
+        "platform": "{vplatform}||{service}",
+        "services": "{components|line}",
+        "activity": "{change|line}",
+        "serviceImpact": "{service}||{impact|line}",
+        "remarks": [
+          "Planned work notification received from Velos IoT (statuspage).",
+          "Velos IoT reference: {ticket}."
+        ],
+        "trafficImpact": "{impact|line}"
       },
       "defaults": {
         "systemImpact": "Minor / Localized",
@@ -346,10 +517,12 @@
       "exclude": [
         {
           "pattern": "Nomad",
-          "reason": "Nomad is JT's ticketing/provisioning platform; we do not use it."
+          "scope": "text",
+          "reason": "Nomad is JT's ticketing and provisioning platform; we do not use it (External parties maintenance page)."
         },
         {
-          "pattern": "\\bOSC\\b|Online Charging|\\bCDR\\b|JTM2M|Nextgen Clearing|TAP file",
+          "pattern": "\\bOSC\\b|Online Charging|JTM2M|Nextgen Clearing|TAP file",
+          "scope": "text",
           "reason": "Semtech does not subscribe to JT OSC / CDR / provisioning / JTM2M / TAP SFTP."
         }
       ]
@@ -366,27 +539,44 @@
           "telia.se",
           "telia.com"
         ],
-        "subject": "Planerat arbete|deployment|Upgrade|Telia"
+        "subject": "."
       },
-      "ticket": "Referensnummer:\\s*(NMCP\\d+)|\\b(NMCP\\d+)",
-      "start": "Startar:\\s*(\\d{4}-\\w{3}-\\d{2} \\d{2}:\\d{2})|(\\d{4}-\\d{2}-\\d{2}), from (\\d{1,2}:\\d{2})",
-      "end": "Slutar:\\s*(\\d{4}-\\w{3}-\\d{2} \\d{2}:\\d{2})|(\\d{4}-\\d{2}-\\d{2}), from \\d{1,2}:\\d{2} to (\\d{1,2}:\\d{2})",
-      "dateFormat": [
-        "YYYY-MMM-DD HH:mm",
-        "YYYY-MM-DD HH:mm"
-      ],
+      "ticket": "\\b(NMCP\\d+)",
+      "start": "Startar:\\s*(\\d{4}-\\w{3}-\\d{2} \\d{2}:\\d{2})",
+      "end": "Slutar:\\s*(\\d{4}-\\w{3}-\\d{2} \\d{2}:\\d{2})",
+      "window": "(?<date>\\d{4}-\\d{2}-\\d{2}),? from (?<start>\\d{1,2}:\\d{2}) to (?<end>\\d{1,2}:\\d{2})",
       "tz": "Europe/Stockholm",
-      "labelsFields": {
-        "cause": "Orsak:\\s*(.+)",
-        "location": "Plats för arbete:\\s*(.+)",
-        "product": "Produkt:\\s*(.+)",
-        "impact": "Påverkan:\\s*(.+)"
+      "fields": {
+        "cause": "Orsak:\\s*([^\\n]+)",
+        "location": "Plats för arbete:\\s*([^\\n]+)",
+        "product": "Produkt:\\s*([^\\n]+)",
+        "impact": "Påverkan:\\s*([^\\n]+)",
+        "heading": "^([^:\\n]+?)(?::|$)",
+        "body": "(?:Hi\\.?|Hej\\.?)\\s*([\\s\\S]+?)(?:Regards|Vänliga|$)"
       },
       "translate": {
-        "Orsak": "Cause",
+        "Elkraftsarbete på grund av underhåll av reservkraftsutrustning": "Electric power work due to maintenance of backup power equipment",
         "Elkraftsarbete": "Electric power work",
-        "Svensk tid": "Swedish time",
-        "avbrott": "interruption"
+        "avbrott": "interruption",
+        "kraft exklusive UPS": "power excluding UPS",
+        "sekunder": "seconds",
+        "Inplaceringar": "Colocation",
+        "Planerat arbete": "Planned work"
+      },
+      "title": "{cause|title}",
+      "template": {
+        "nature": "{cause|cap}",
+        "cause": "{cause|cap}",
+        "geo": "{location}, Sweden",
+        "platform": "Telia Company",
+        "services": "{product}",
+        "activity": "{body|line}",
+        "serviceImpact": "{impact}",
+        "remarks": [
+          "Notification received from Telia Company.",
+          "Telia reference: {ticket}.",
+          "Telia gives times in Swedish time; converted to UTC."
+        ]
       },
       "defaults": {
         "systemImpact": "Minor / Localized",
@@ -403,6 +593,7 @@
       "review": [
         {
           "pattern": "provision",
+          "scope": "text",
           "reason": "Telia provisioning: read the description for impact on Maingate SIMs with Telia IMSI (GNOC-5604)."
         }
       ]
@@ -419,21 +610,35 @@
         "subject": "Maintenance"
       },
       "ticket": null,
-      "start": "Date of maintenance\\s*(\\d{1,2} \\w{3} \\d{4})[\\s\\S]*?Window start\\s*(\\d{2}:\\d{2}) UTC",
-      "end": "Date of maintenance\\s*(\\d{1,2} \\w{3} \\d{4})[\\s\\S]*?Window end\\s*(\\d{2}:\\d{2}) UTC",
-      "dateFormat": "D MMM YYYY HH:mm",
+      "start": "(\\d{1,2}/\\d{1,2}/\\d{2,4})[\\s\\S]*?Window start\\s*(\\d{1,2}:\\d{2})",
+      "end": "(\\d{1,2}/\\d{1,2}/\\d{2,4})[\\s\\S]*?Window end\\s*(\\d{1,2}:\\d{2})",
       "tz": "UTC",
-      "labelsFields": {
-        "services": "Services affected\\s*(.+)",
-        "details": "We are writing to inform you([\\s\\S]+?)(?:Once the|If you have)"
+      "fields": {
+        "services": "Services affected\\s*([^\\n]+)",
+        "details": "(?:We are writing to inform you|This message is to notify you) (?:of |about )?([\\s\\S]+?)(?:Once the|If you have|Contact details|We kindly)",
+        "nature": "(?:required by Kigen to (?:perform )?)([^.]+?)(?:\\.| Since)",
+        "impactText": "([^.\\n]*(?:downtime|outage|blips?|degraded|unavailable)[^.\\n]*\\.)",
+        "what": "Kigen(?:™)? (?:Emergency )?(.+?) Maintenance Window"
+      },
+      "title": "{services} – {what|title} Maintenance||{services}||Kigen {kind} Maintenance",
+      "template": {
+        "nature": "{nature|cap}",
+        "cause": "Maintenance window required by Kigen",
+        "platform": "{services}",
+        "services": "{services}",
+        "activity": "{details|line|cap}",
+        "serviceImpact": "{impactText}",
+        "remarks": [
+          "Maintenance notification received from Kigen.",
+          "Kigen is used for LMNO/Vz services; Local MNO Services OTAs are unavailable during the window. About 3 hours is acceptable without a status page, but a change ticket is needed (GNOC-3969)."
+        ]
       },
       "defaults": {
         "systemImpact": "Minor / Localized",
         "customerImpact": "No Impact",
         "changeRisk": "Low",
         "customerNotificationRequired": "No"
-      },
-      "remark": "Kigen is used for LMNO/Vz services; Local MNO OTAs unavailable. ~3h is acceptable without a status page, but a change ticket is needed (GNOC-3969)."
+      }
     },
     {
       "name": "Comfone",
@@ -447,17 +652,25 @@
         "subject": "Maintenance"
       },
       "ticket": null,
-      "start": "Maintenance time start:\\s*(\\d{1,2}\\.\\d{1,2}\\.\\d{4}, \\d{1,2}:\\d{2}(?: ?[AP]M)?)",
-      "end": "Maintenance time end:\\s*(\\d{1,2}\\.\\d{1,2}\\.\\d{4}, \\d{1,2}:\\d{2}(?: ?[AP]M)?)",
-      "dateFormat": [
-        "D.M.YYYY, h:mm A",
-        "D.M.YYYY, H:mm"
-      ],
+      "start": "Maintenance time start:\\s*(\\d{1,2}\\.\\d{1,2}\\.\\d{4},? \\d{1,2}:\\d{2}(?: ?[AP]M)?)",
+      "end": "Maintenance time end:\\s*(\\d{1,2}\\.\\d{1,2}\\.\\d{4},? \\d{1,2}:\\d{2}(?: ?[AP]M)?)",
       "tz": "UTC",
-      "labelsFields": {
-        "location": "Location\\s+(.+)",
-        "impact": "Impact:\\s*(.+)",
-        "work": "(?:planned|maintenance) work includes ([^.]+)"
+      "fields": {
+        "site": "Location\\s+([^\\n]+)",
+        "work": "work includes (?:a |the )?([^.]+)",
+        "impact": "Impact:\\s*([^\\n]+)"
+      },
+      "title": "{work|title} ({site})",
+      "template": {
+        "nature": "{work|cap}",
+        "cause": "Infrastructure maintenance announced by Comfone",
+        "geo": "{site}",
+        "platform": "Comfone signalling (STP) infrastructure",
+        "activity": "{work|cap}",
+        "serviceImpact": "{impact}",
+        "remarks": [
+          "Maintenance announcement received from Comfone NOC."
+        ]
       },
       "defaults": {
         "systemImpact": "Minor / Localized",
@@ -476,17 +689,31 @@
           "service-now.com",
           "t-mobile.com"
         ],
-        "subject": "Outage Alert|T-Mobile|Maintenance"
+        "subject": "Outage Alert|Maintenance|Notification"
       },
       "ticket": "Ref:\\s*(MSG\\S+)",
-      "start": "Begin Date:\\s*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}):\\d{2} (P[SD]T)",
-      "end": "End Date:\\s*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}):\\d{2} (P[SD]T)",
-      "dateFormat": "YYYY-MM-DD HH:mm",
+      "start": "Begin Date:\\s*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})",
+      "end": "End Date:\\s*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})",
       "tz": "America/Los_Angeles",
-      "labelsFields": {
-        "system": "System:\\s*(.+)",
-        "planned": "Planned or Unplanned:\\s*(.+)",
-        "outage": "Outage\\(Yes/No\\):\\s*(.+)"
+      "fields": {
+        "system": "System:\\s*([^\\n]+)",
+        "planned": "Planned or Unplanned:\\s*([^\\n]+)",
+        "outage": "Outage\\(Yes/No\\):\\s*([^\\n]+)",
+        "first": "\\n(?:_+\\n)?([^\\n]*(?:may occur|maintenance|upgrade|outage)[^\\n]*)",
+        "nature": "due to (?:a |an )?([^.\\n]+)"
+      },
+      "title": "{system|title} – {nature|title}",
+      "template": {
+        "nature": "{nature|cap}",
+        "cause": "{planned} work on {system}",
+        "platform": "{system}",
+        "activity": "{first|line}",
+        "serviceImpact": "Outage: {outage}",
+        "remarks": [
+          "Notification received from T-Mobile Wholesale Support.",
+          "T-Mobile reference: {ticket}.",
+          "T-Mobile gives times in Pacific time; converted to UTC."
+        ]
       },
       "defaults": {
         "systemImpact": "Minor / Localized",
@@ -497,10 +724,12 @@
       "exclude": [
         {
           "pattern": "SDG ?[12]\\b",
+          "scope": "text",
           "reason": "We do not use SMPP bindings with D2CTech / T-Mobile (SDG1/SDG2)."
         },
         {
           "pattern": "Sterling File Gateway|BG reporting server",
+          "scope": "text",
           "reason": "We do not use this T-Mobile service."
         }
       ]
@@ -517,10 +746,19 @@
         "subject": "CHG\\d+|AAMG|maintenance"
       },
       "ticket": "\\b(CHG\\d{7})",
-      "start": null,
-      "end": null,
       "tz": "America/Chicago",
-      "manualTimes": "AT&T gives the window in free text (e.g. '8pm CT thru 5am CT'): times must be checked by hand.",
+      "fields": {
+        "heading": "CHG\\d{7}\\s*([^*(\\n]+)"
+      },
+      "title": "{heading|line}",
+      "template": {
+        "nature": "{heading|line}",
+        "remarks": [
+          "Notification received from AT&T (Mobility External Partner Service Operations).",
+          "AT&T reference: {ticket}.",
+          "AT&T gives the window in free text: check the start and end times by hand."
+        ]
+      },
       "defaults": {
         "systemImpact": "Minor / Localized",
         "customerImpact": "No Impact",
@@ -530,7 +768,8 @@
       "exclude": [
         {
           "pattern": "AAMG[\\s\\S]{0,80}(provisioning|10DLC)|10DLC[\\s\\S]{0,40}provisioning",
-          "reason": "We do not use the AT&T AAMG 10DLC Provisioning API service."
+          "scope": "text",
+          "reason": "We do not use the AT&T AAMG 10DLC Provisioning API service, so no CAB is needed (External parties maintenance page)."
         }
       ]
     },
@@ -546,8 +785,25 @@
         "subject": "Infobip Maintenance"
       },
       "ticket": null,
-      "useHtml": true,
       "tz": "UTC",
+      "fields": {
+        "heading": "Planned Maintenance: ([^\\n]+?) - \\d",
+        "region": "Infobip Maintenance - ([^-]+?) - ",
+        "details": "Upcoming scheduled maintenance notice\\s*([\\s\\S]+?)(?:Affected services|Start time)",
+        "services": "Affected services:\\s*([\\s\\S]+?)(?:Any disruptions|\\n\\n)"
+      },
+      "start": "Start \\(UTC\\):\\s*([^\\n]+)",
+      "title": "{heading|line}",
+      "template": {
+        "nature": "{heading|line}",
+        "geo": "{region}",
+        "platform": "Infobip messaging platform",
+        "services": "{services|line}",
+        "activity": "{details|line}",
+        "remarks": [
+          "Maintenance notification received from Infobip (statuspage). Infobip is used for SMS in NAM (AirVantage, Xpress)."
+        ]
+      },
       "defaults": {
         "systemImpact": "Moderate / Limited",
         "customerImpact": "Multiple Customer Impact",
@@ -557,7 +813,7 @@
       "exclude": [
         {
           "pattern": "EMEA|Europe|\\bEU\\b",
-          "reason": "We do not use Infobip in EMEA (EU); connected in the US only."
+          "reason": "We do not use Infobip in EMEA (EU); we are connected in the US only."
         },
         {
           "pattern": "\\bMMS\\b",
@@ -565,13 +821,14 @@
         },
         {
           "pattern": "Operator Maintenance - AT&T",
-          "reason": "We have our own direct SMPP binds with AT&T; duplicate."
+          "reason": "We have our own direct SMPP binds with AT&T; this would be a duplicate."
         },
         {
-          "pattern": "HTTP API|email API|Voice|Conversations",
+          "pattern": "HTTP API|email API|\\bVoice\\b|Conversations",
           "reason": "We only use Infobip's SMS service in NAM."
         }
-      ]
+      ],
+      "end": "End \\(UTC\\):\\s*([^\\n]+)"
     },
     {
       "name": "Zayo",
@@ -585,14 +842,26 @@
         "subject": "TTN-\\d+"
       },
       "ticket": "(TTN-\\d+)",
-      "start": "(\\d{1,2}-\\w{3}-\\d{4} \\d{2}:\\d{2}) to \\d{1,2}-\\w{3}-\\d{4} \\d{2}:\\d{2} \\( GMT \\)",
-      "end": "\\d{1,2}-\\w{3}-\\d{4} \\d{2}:\\d{2} to (\\d{1,2}-\\w{3}-\\d{4} \\d{2}:\\d{2}) \\( GMT \\)",
-      "dateFormat": "D-MMM-YYYY HH:mm",
+      "window": "(\\d{1,2}-\\w{3}-\\d{4} \\d{2}:\\d{2}) to (\\d{1,2}-\\w{3}-\\d{4} \\d{2}:\\d{2}) \\( GMT \\)",
       "tz": "UTC",
-      "labelsFields": {
-        "reason": "Reason for Maintenance/Raison d'entretien:\\s*(.+)",
-        "location": "Location of Maintenance/Lieu d'entretien:\\s*(.+)",
-        "impact": "Expected Impact/Impact prévu:\\s*(.+)"
+      "fields": {
+        "reason": "Reason for Maintenance/Raison d'entretien:\\s*([^\\n]+)",
+        "location": "Location of Maintenance/Lieu d'entretien:\\s*([^\\n]+)",
+        "impact": "Expected Impact/Impact prévu:\\s*([^\\n]+)",
+        "urgency": "Urgency/Sévérité:\\s*([^\\n]+)"
+      },
+      "title": "{reason|sentence|nodot}",
+      "template": {
+        "nature": "{reason|sentence}",
+        "cause": "{urgency} maintenance by Zayo",
+        "geo": "{location}",
+        "platform": "Zayo IP network",
+        "activity": "{reason|line}",
+        "serviceImpact": "{impact|line}",
+        "remarks": [
+          "Maintenance notification received from Zayo.",
+          "Zayo reference: {ticket}."
+        ]
       },
       "defaults": {
         "systemImpact": "Moderate / Limited",
@@ -603,6 +872,7 @@
     },
     {
       "name": "Rogers",
+      "display": "Rogers For Business",
       "labels": [
         "Rogers"
       ],
@@ -610,10 +880,15 @@
         "from": [
           "rogers.com"
         ],
-        "subject": "Rogers|Maintenance"
+        "subject": "."
       },
       "ticket": "\\b(P\\d{8})",
       "tz": "America/Toronto",
+      "fields": {
+        "service": "Service Affected:\\s*([^\\n]+)",
+        "area": "Area Affected:\\s*([^\\n]+)",
+        "details": "Description:\\s*([^\\n]+)"
+      },
       "defaults": {
         "systemImpact": "Moderate / Limited",
         "customerImpact": "No Impact",
@@ -623,9 +898,27 @@
       "review": [
         {
           "pattern": "APN|PGW|RADIUS",
+          "scope": "text",
           "reason": "Rogers data service: CAB for the record without status page unless our APNs (nmrx, nmrx2, activekey, swi3, swiinternet.ca.apn) are listed (GNOC-4489, GNOC-4609)."
         }
-      ]
+      ],
+      "start": "Start Date:\\s*(?:\\w+, )?(\\w+ \\d{1,2}, \\d{4})\\s*Start Time:\\s*(\\d{1,2}:\\d{2} ?[AP]M ?[A-Z]{2,3})",
+      "end": "End Date:\\s*(?:\\w+, )?(\\w+ \\d{1,2}, \\d{4})\\s*End Time:\\s*(\\d{1,2}:\\d{2} ?[AP]M ?[A-Z]{2,3})",
+      "title": "{details|sentence|nodot}",
+      "template": {
+        "nature": "{details|sentence}",
+        "cause": "Planned maintenance by Rogers Network Operations",
+        "geo": "Canada",
+        "platform": "Rogers data network",
+        "services": "{service}",
+        "activity": "{details|line}",
+        "serviceImpact": "{area}",
+        "remarks": [
+          "Notification received from Rogers For Business.",
+          "Rogers reference: {ticket}.",
+          "Check whether our APNs (nmrx, nmrx2, activekey, swi3, swiinternet.ca.apn) are affected; without them, CAB for the record without status page (GNOC-4489)."
+        ]
+      }
     },
     {
       "name": "Vodafone",
@@ -635,12 +928,13 @@
       "match": {
         "from": [
           "vodafone.com"
-        ],
-        "subject": "."
+        ]
       },
+      "defaults": {},
       "exclude": [
         {
           "pattern": "SMS",
+          "scope": "text",
           "reason": "No production SMPP binds / traffic on Vodafone as a direct partner."
         }
       ]
@@ -651,9 +945,9 @@
       "match": {
         "from": [
           "invers.com"
-        ],
-        "subject": "."
+        ]
       },
+      "defaults": {},
       "exclude": [
         {
           "pattern": ".",
@@ -671,9 +965,9 @@
           "cleura.com",
           "citynetwork.se",
           "citycloud.com"
-        ],
-        "subject": "."
+        ]
       },
+      "defaults": {},
       "exclude": [
         {
           "pattern": "Public Cloud|\\bSTO\\b|Stockholm",
@@ -683,7 +977,8 @@
       "review": [
         {
           "pattern": "KNA1|Karlskrona",
-          "reason": "Cleura circuit in Karlskrona (KNA1) to Maingate DC: CAB needed if Network is in the affected components (GNOC-4618)."
+          "scope": "text",
+          "reason": "Cleura circuit in Karlskrona (KNA1) to the Maingate DC: CAB needed if Network is in the affected components (GNOC-4618)."
         }
       ]
     },
@@ -696,9 +991,9 @@
         "from": [
           "telenorconnexion.com",
           "telenor.com"
-        ],
-        "subject": "."
+        ]
       },
+      "defaults": {},
       "exclude": [
         {
           "pattern": "Voice",
@@ -708,10 +1003,12 @@
       "review": [
         {
           "pattern": "Roaming Profile 91",
+          "scope": "text",
           "reason": "Email Marine Massara to confirm the impact (GNOC-1794)."
         },
         {
           "pattern": "API|provisioning",
+          "scope": "text",
           "reason": "Provisioning/API not used unless it affects the SMPP bind or VPN in Amsterdam / Stockholm."
         }
       ]
@@ -725,14 +1022,10 @@
         "from": [
           "etisalat.ae",
           "eand.com"
-        ],
-        "subject": "."
+        ]
       },
+      "defaults": {},
       "remark": "May only affect Advanced SIMs; CAB without status page (GNOC-5728)."
     }
-  ],
-  "updates": {
-    "_doc": "A mail matching a partner update pattern is a follow-up (rescheduled / cancelled / modified). No CAB is drafted: the dashboard looks up the existing GNOC ticket by partner ticket number and tells the user its key and what changed, so they can take the right action.",
-    "action": "notify"
-  }
+  ]
 }
