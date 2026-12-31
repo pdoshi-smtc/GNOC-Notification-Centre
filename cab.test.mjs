@@ -87,6 +87,12 @@ test('rules page exclusions, follow-ups, review cases and unknown senders',()=>{
   assert.equal(r.decision,'create')
 })
 
+test('summary does not repeat "Maintenance on Maintenance"',async()=>{
+  const {summaryOf}=await import('./cab.mjs')
+  assert.equal(summaryOf({partner:'Sparkle',kind:'Planned',title:'Maintenance Activity on Catania IP Router',ticket:'TIS-26-PW0227'}),
+    'Sparkle: Planned Maintenance on Catania IP Router -- TIS-26-PW0227')
+})
+
 test('emergency wording gives an Emergency summary',()=>{
   const d=draft({from:'plannedmaintenance.noreply@bics.com',subject:'BICS Emergency Planned Maintenance [MTT 2026-1] Wed 11 November 2026 - Announcement',
     text:'Our reference MTT 2026-1\nStart time of the event (UTC) Wed 11 November 2026 05:00\nEnd time of the event (UTC) Wed 11 November 2026 07:00\nDescription of the Planned Maintenance:\nBICS will perform a DRA upgrade in our Marseille datacenter.\nCommunication History:'},rules)

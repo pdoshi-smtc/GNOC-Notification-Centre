@@ -245,7 +245,8 @@ export function parse(mail,partner,rules){
 // ---------- rendering ----------
 
 export function summaryOf(d){
-  const what=d.title||TBD
+  // "Maintenance on Maintenance Activity on X" reads badly: drop a leading "Maintenance (activity) on/of"
+  const what=(d.title||TBD).replace(/^(?:planned |scheduled )?maintenance(?: activity| work)?\s+(?:on|of|for)\s+/i,'')
   return `${d.partner}: ${d.kind} Maintenance on ${what} -- ${d.ticket||d.vars?.day||TBD}`
 }
 
