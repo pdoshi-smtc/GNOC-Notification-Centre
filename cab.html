@@ -64,6 +64,7 @@
 </article>
 <form id="cabForm" class="cab-form" autocomplete="off">
 <h3>Ticket to create</h3>
+<div id="aiBar" class="ai-bar" hidden></div>
 <div id="cabNotice" class="cab-notice" hidden></div>
 <div class="partner-row full"><label>Partner<input id="fPartner" list="partnerList"></label><button id="redraft" type="button" class="quiet">Re-draft with this partner</button></div>
 <label class="full">Summary<input id="fSummary" required></label>
@@ -80,6 +81,7 @@
 <label class="verify full"><input id="fVerified" type="checkbox"> I have checked these details against the partner mail.</label>
 <div class="cab-actions">
 <button id="create" type="submit" class="primary" disabled>Create in Jira</button>
+<button id="aiRewrite" type="button" class="quiet">Re-write with Claude</button>
 <button id="copyClaude" type="button" title="Copy the mail, draft and rules as a prompt for Claude Desktop">Copy for Claude</button>
 <button id="dismiss" type="button" class="quiet">Dismiss</button>
 </div>

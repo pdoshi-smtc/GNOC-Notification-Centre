@@ -3,7 +3,7 @@ const token=location.hash.slice(1)||sessionStorage.getItem('access')
 if(token) sessionStorage.setItem('access',token)
 history.replaceState(null,'','/cab.html')
 const EDITABLE=['systemImpact','customerImpact','changeRisk','changeReason','customerNotificationRequired']
-let drafts=[],jiraBase='',current=null
+let drafts=[],jiraBase='',current=null,dirty=false,aiInfo={}
 
 async function call(path,{method='GET',headers={},body}={}){
   const r=await fetch('/'+path,{method,body,headers:{Authorization:'Bearer '+token,...headers}})
@@ -76,6 +76,7 @@ function open(id){
   }
   if(d.source&&d.source!=='auto') notice.append(el('div','muted','Added by hand '+(SOURCE[d.source]||'')+'.'+(d.attachable?'':' No mail file to attach.')))
   notice.hidden=!notice.childNodes.length
+  renderAi(d)
   $('fPartner').value=d.partner||''
   const f=d.fields||{}
   $('fSummary').value=d.summary||''
@@ -83,12 +84,35 @@ function open(id){
   for(const k of EDITABLE) if(f[k]) $('f'+k).value=f[k]
   $('fLabels').value=(f.labels||[]).join(', ')
   $('fDescription').value=d.description||''
+  dirty=false
   $('fVerified').checked=false
   $('fVerified').disabled=!d.fields
   $('create').disabled=true
   $('cabResult').textContent=''
 }
 
+function renderAi(d){
+  const bar=$('aiBar'); bar.replaceChildren(); bar.className='ai-bar'
+  const a=d.ai||{status:'off'}
+  if(a.status==='queued'||a.status==='running'){ bar.classList.add('busy'); bar.append(el('span','spinner'),el('span',null,a.status==='running'?'Claude is writing the description from the full mail…':'Waiting for Claude to write the description…')) }
+  else if(a.status==='done'){
+    bar.classList.add('done')
+    bar.append(el('b',null,'Description written by Claude'),' from the full mail. Times, partner ticket, CAB decision and fields come from the rules.')
+    if(d.aiWarnings?.length){ const ul=el('ul'); d.aiWarnings.forEach(w=>ul.append(el('li',null,w))); bar.append(ul) }
+    if(d.pendingLoad){ const b=el('button','quiet small','Load Claude\'s version'); b.type='button'; b.onclick=()=>{ dirty=false; open(d.id) }; bar.append(' ',b) }
+  }
+  else if(a.status==='failed'){ bar.classList.add('failed'); bar.append(el('b',null,'Claude could not write the description: '),a.error||'unknown error','. The rules\' description is shown; click Re-write with Claude to try again.') }
+  else if(aiInfo.enabled===false&&aiInfo.reason){ bar.append('Rules-only description (Claude: '+aiInfo.reason+').') }
+  bar.hidden=!bar.childNodes.length
+  $('aiRewrite').hidden=!d.fields||a.status==='queued'||a.status==='running'
+}
+$('cabForm').addEventListener('input',()=>{ dirty=true })
+$('aiRewrite').onclick=async()=>{
+  if(!current) return
+  if(dirty&&!confirm('Re-write with Claude? Your edits to this draft will be replaced when Claude finishes.')) return
+  try{ await call('cab/ai',{method:'POST',headers:{'X-Message':current.id}}); dirty=false; current.ai={status:'queued'}; renderAi(current); setTimeout(load,1500) }
+  catch(err){ $('cabResult').textContent=err.message }
+}
 function edits(){
   return {summary:$('fSummary').value,start:fromInput($('fStart').value),end:fromInput($('fEnd').value),
     labels:$('fLabels').value.split(','),description:$('fDescription').value,verified:$('fVerified').checked,
@@ -98,10 +122,17 @@ function edits(){
 async function load(){
   try{
     const data=await call('cab')
-    drafts=data.drafts; jiraBase=data.jiraBase
+    drafts=data.drafts; jiraBase=data.jiraBase; aiInfo=data.ai||{}
     if(data.partners&&!$('partnerList').children.length) $('partnerList').replaceChildren(...data.partners.map(p=>new Option(p,p)))
     $('cabWarning').hidden=true
     if(current&&!drafts.some(d=>d.id===current.id)) current=null
+    // Claude finished the open draft: refresh it if untouched, otherwise offer to load Claude's version
+    if(current){
+      const fresh=drafts.find(d=>d.id===current.id)
+      const changed=(fresh.ai?.version||0)!==(current.ai?.version||0)
+      if(changed&&!dirty) open(fresh.id)
+      else{ if(changed) fresh.pendingLoad=true; current.ai=fresh.ai; renderAi({...fresh,pendingLoad:changed||current.pendingLoad}); if(changed) current.pendingLoad=true }
+    }
     renderList()
     if(!$('addView').hidden) return
     if(!current&&drafts.some(d=>d.decision!=='skip')) open(drafts.find(d=>d.decision!=='skip').id)
@@ -165,7 +196,7 @@ ${e.description}`
   catch{ $('cabResult').textContent='Could not copy to the clipboard.' }
 }
 load()
-setInterval(load,30000)
+setInterval(()=>{ if(drafts.some(d=>d.ai?.status==='queued'||d.ai?.status==='running')||Date.now()%30000<3000) load() },3000)
 
 // ----- add a mail by hand: search Outlook, drop a file, paste text -----
 async function added(r,status){

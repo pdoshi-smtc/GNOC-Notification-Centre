@@ -9,6 +9,7 @@ import {readOpenAlerts} from './jsm.mjs'
 import {jiraClient} from './jira-cab.mjs'
 import {cabService} from './cab-service.mjs'
 import {parseEml} from './tools/eml-to-text.mjs'
+import {claudeRunner} from './claude-fill.mjs'
 import {tmpdir} from 'node:os'
 import {mkdirSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -76,7 +77,9 @@ async function readDropped(name,bytes){
     {windowsHide:true,timeout:60000,maxBuffer:32*1024*1024})
   return {...JSON.parse(stdout.replace(/^\uFEFF/,'')),msgPath:path}
 }
-const cab=jsmConfig&&cabService({readBody,jira:jiraClient(jsmConfig),stateFile:root+'cab-state.json',log:m=>console.log(m)})
+// Claude Code (signed in with the user's Claude account) writes the description; set CAB_CLAUDE=off in .env to use the rules only.
+const cab=jsmConfig&&cabService({readBody,jira:jiraClient(jsmConfig),stateFile:root+'cab-state.json',log:m=>console.log(m),
+  ai:process.env.CAB_CLAUDE==='off'?null:claudeRunner()})
 async function read(){
   const mail=await outlook()
   const extra={slackClientId:clientId||'',slackConnected:!!slack,slackScopes:SCOPES,slackRedirect}
@@ -121,7 +124,8 @@ const server=createServer(async(req,res)=>{
     if(!cab) return send(503,'Jira is not configured (.env).')
     try{
       const json=v=>send(200,JSON.stringify(v),'application/json')
-      if(req.method==='GET'&&path==='/cab') return json({drafts:cab.list(),jiraBase:jsmConfig.baseUrl,partners:cab.partners()})
+      if(req.method==='GET'&&path==='/cab') return json({drafts:cab.list(),jiraBase:jsmConfig.baseUrl,partners:cab.partners(),ai:cab.aiStatus()})
+      if(req.method==='POST'&&path==='/cab/ai'){ await cab.refill(req.headers['x-message']); return send(204) }
       if(req.method==='GET'&&path==='/cab/search'){
         const u=new URL(req.url,'http://x'),q=(u.searchParams.get('q')||'').trim()
         if(q.length<3) throw Error('Type at least 3 characters: a partner ticket number, subject words or the sender.')

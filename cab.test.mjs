@@ -178,3 +178,52 @@ test('mails added by hand: unknown sender asks for a partner; skipped notices st
   await svc.create('o1',{verified:true})
   await assert.rejects(svc.addFromOutlook('o1'),/already created/)
 })
+
+const aiAnswer={activityTitle:'Router Software Upgrade (Marseille-Paris)',type:'Planned Maintenance',nature:'Router software upgrade',cause:'Service improvement',
+  geo:'Marseille-Paris',platform:'BICS transport',equipment:'Router',services:'LTE Transport 1000648396',activity:['BICS will upgrade router software.'],
+  serviceImpact:'Not impacted; loss of redundancy',trafficImpact:'No interruption',customerImpact:'None expected',actionRequired:'No',
+  remarks:['Stated downtime 1 hour'],startUtc:'2027-01-12T05:00Z',endUtc:'2027-01-12T17:00Z',partnerTicket:'T600000001',warnings:[]}
+
+test('Claude answer: description and title from Claude, rules keep times; disagreements become warnings',async()=>{
+  const {mergeAi,parseReply}=await import('./claude-fill.mjs')
+  const d=draft(orange,rules)
+  const entry={partner:d.partner,ticket:d.ticket,mail:orange,fields:d.fields,summary:d.summary}
+  const m=mergeAi(entry,aiAnswer,rules)
+  assert.equal(m.summary,'Orange: Planned Maintenance on Router Software Upgrade (Marseille-Paris) -- T600000001')
+  assert.equal(m.fields.customfield_10044,'2027-01-12T05:00:00.000Z')             // rules start kept
+  assert.equal(m.fields.customfield_10045,'2027-01-12T16:00:00.000Z')             // rules end kept…
+  assert.match(m.aiWarnings.join(' '),/end as 12-Jan-2027 17:00 UTC/)            // …and the disagreement is flagged
+  assert.match(m.description,/Geo Area: Marseille-Paris[\s\S]*Service Impact: Not impacted; loss of redundancy/)
+  assert.equal(m.fields.customfield_10005.value,'External')                       // fixed fields untouched
+  // no times from the rules: Claude's are used, with a warning
+  const gap=mergeAi({...entry,fields:{...d.fields,customfield_10044:undefined,customfield_10045:undefined}},aiAnswer,rules)
+  assert.equal(gap.fields.customfield_10045,'2027-01-12T17:00:00.000Z')
+  assert.match(gap.aiWarnings.join(' '),/taken from Claude/)
+  // CLI envelope with a fenced JSON reply
+  assert.equal(parseReply('{"type":"result","is_error":false,"result":"```json\\n{\\"a\\":1}\\n```"}').a,1)
+  assert.throws(()=>parseReply('{"is_error":true,"result":"Not logged in"}'),/Not logged in/)
+})
+
+test('service: Claude fills drafts in the background; a failure keeps the rules description',async()=>{
+  const {cabService}=await import('./cab-service.mjs')
+  const jira={baseUrl:'x',myself:async()=>({accountId:'me'}),findByPartnerTicket:async()=>[],createIssue:async()=>'GNOC-1',attach:async()=>{}}
+  let fail=false
+  const ai={available:async()=>true,fill:async()=>{ if(fail) throw Error('Not signed in'); return aiAnswer }}
+  const svc=cabService({rules,jira,ai,readBody:async()=>({...orange,time:1})})
+  await svc.scan([{id:'a',folder:'Inbox',email:'orange.support@orange.com',subject:orange.subject,time:1}])
+  await svc.idle()
+  let v=svc.view('a')
+  assert.equal(v.ai.status,'done')
+  assert.match(v.summary,/Router Software Upgrade/)
+  fail=true
+  await svc.refill('a'); await svc.idle()
+  v=svc.view('a')
+  assert.equal(v.ai.status,'failed')
+  assert.match(v.ai.error,/Not signed in/)
+  assert.match(v.summary,/Router Software Upgrade/)                                // last good description kept
+  // without Claude the rules draft is used as before
+  const plain=cabService({rules,jira,ai:{available:async()=>false,fill:async()=>aiAnswer},readBody:async()=>({...orange,time:1})})
+  await plain.scan([{id:'b',folder:'Inbox',email:'orange.support@orange.com',subject:orange.subject,time:1}])
+  assert.equal(plain.view('b').ai.status,'off')
+  assert.equal(plain.aiStatus().enabled,false)
+})
