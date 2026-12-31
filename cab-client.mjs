@@ -1,6 +1,7 @@
 const $=id=>document.getElementById(id)
 const token=location.hash.slice(1)||sessionStorage.getItem('access')
 if(token) sessionStorage.setItem('access',token)
+let wantOpen=new URLSearchParams(location.search).get('open')   // /cab.html?open=<draft id> opens that draft
 history.replaceState(null,'','/cab.html')
 const EDITABLE=['systemImpact','customerImpact','changeRisk','changeReason','customerNotificationRequired']
 let drafts=[],jiraBase='',current=null,dirty=false,aiInfo={}
@@ -77,6 +78,7 @@ function open(id){
   if(d.source&&d.source!=='auto') notice.append(el('div','muted','Added by hand '+(SOURCE[d.source]||'')+'.'+(d.attachable?'':' No mail file to attach.')))
   notice.hidden=!notice.childNodes.length
   renderAi(d)
+  showImages(d)
   $('fPartner').value=d.partner||''
   const f=d.fields||{}
   $('fSummary').value=d.summary||''
@@ -91,6 +93,27 @@ function open(id){
   $('cabResult').textContent=''
 }
 
+// Images from the mail body (e.g. Skylo's notification table), fetched with the session token and shown as blob URLs.
+let imageUrls=[]
+async function showImages(d){
+  const box=$('mImages')
+  imageUrls.forEach(u=>URL.revokeObjectURL(u)); imageUrls=[]
+  box.replaceChildren()
+  const list=d.images||[]
+  box.hidden=!list.length
+  if(!list.length) return
+  box.append(el('h4',null,'Images in the mail ('+list.length+')'))
+  for(const im of list){
+    try{
+      const r=await fetch('/cab/image?id='+encodeURIComponent(d.id)+'&n='+im.n,{headers:{Authorization:'Bearer '+token}})
+      if(!r.ok||current?.id!==d.id) continue
+      const url=URL.createObjectURL(await r.blob()); imageUrls.push(url)
+      const a=el('a','mail-image'); a.href=url; a.target='_blank'; a.title='Open full size'
+      const img=el('img'); img.src=url; img.alt=im.name||'Image from the mail'
+      a.append(img); box.append(a)
+    }catch{}
+  }
+}
 function renderAi(d){
   const bar=$('aiBar'); bar.replaceChildren(); bar.className='ai-bar'
   const a=d.ai||{status:'off'}
@@ -135,6 +158,7 @@ async function load(){
     }
     renderList()
     if(!$('addView').hidden) return
+    if(wantOpen&&drafts.some(d=>d.id===wantOpen)){ const id=wantOpen; wantOpen=null; return open(id) }
     if(!current&&drafts.some(d=>d.decision!=='skip')) open(drafts.find(d=>d.decision!=='skip').id)
     else if(!current){ $('cabView').hidden=true; $('cabPlaceholder').hidden=false }
   }catch(e){ $('cabWarning').hidden=false; $('cabWarning').textContent=e.message||'Could not load CAB drafts.' }

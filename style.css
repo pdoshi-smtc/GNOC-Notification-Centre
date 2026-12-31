@@ -37,3 +37,4 @@
 [hidden]{display:none!important}
 .ai-bar{grid-column:1/-1;border-radius:10px;padding:10px 14px;font-size:13px;background:#f4f7fb;display:block}.ai-bar.busy{background:#eef4ff;color:#1b3f7a;display:flex;gap:10px;align-items:center}.ai-bar.done{background:#ecfaf5;color:#0b5c4e}.ai-bar.failed{background:#fff1f1;color:#8a2222}.ai-bar ul{margin:6px 0 0;padding-left:18px}.ai-bar li{margin:2px 0;color:#6b4b00}
 .spinner{width:14px;height:14px;border-radius:50%;border:2px solid #b9cdee;border-top-color:#1263d8;animation:spin .8s linear infinite;flex:none}@keyframes spin{to{transform:rotate(360deg)}}
+.mail-images{margin-top:14px;display:grid;gap:10px}.mail-images h4{margin:0;font-size:13px;color:#3d5170}.mail-image{display:block;border:1px solid #e6ecf4;border-radius:10px;overflow:hidden;background:#fff}.mail-image img{display:block;max-width:100%;height:auto}.mail-image:hover{border-color:#2873ea}

@@ -341,7 +341,7 @@
       },
       "ticket": null,
       "update": "Updated Notification|Closure|Completed|Cancel",
-      "start": "(\\w{3,9} \\d{1,2}, \\d{4}[;,]? \\d{1,2}:\\d{2}) UTC",
+      "start": null,
       "end": null,
       "tz": "UTC",
       "fields": {
@@ -361,7 +361,7 @@
         "customerImpact": "No customer impact expected",
         "remarks": [
           "Maintenance notification received from Skylo NOC.",
-          "End time and affected regions are only in the image in Skylo's mail: check them there.",
+          "Activity start/end, impacted regions and elements are in the image in Skylo's mail (shown on the CAB page): check them there.",
           "Skylo will send a closure notification after the window."
         ]
       },
@@ -370,7 +370,8 @@
         "customerImpact": "No Impact",
         "changeRisk": "Low",
         "customerNotificationRequired": "No"
-      }
+      },
+      "_times": "Skylo puts the activity start and end only in an image in the mail body; the subject time is not used. Claude reads them from the image; without Claude they are filled in by hand from the image shown on the CAB page."
     },
     {
       "name": "BICS",

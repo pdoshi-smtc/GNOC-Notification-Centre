@@ -1,4 +1,4 @@
-﻿param([string]$OpenId,[string]$BodyId,[string]$SaveTo,[string]$Search,[int]$Days=30,[switch]$InBody,[string]$MsgFile)
+﻿param([string]$OpenId,[string]$BodyId,[string]$SaveTo,[string]$Search,[int]$Days=30,[switch]$InBody,[string]$MsgFile,[string]$ImgDir)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 try {
@@ -16,11 +16,29 @@ function Get-Smtp($m) {
     return [string]$from
 }
 function Get-Ms($date) { if ($date -is [datetime]) { ([datetimeoffset]$date).ToUnixTimeMilliseconds() } else { 0 } }
+# Images shown inside the mail body (inline attachments with a Content-ID), saved to $dir for the CAB page and Claude.
+function Save-Images($m, $dir) {
+    $list = New-Object 'Collections.Generic.List[object]'
+    if (-not $dir) { return $list.ToArray() }
+    $null = New-Item -ItemType Directory -Force -Path $dir
+    $n = 0
+    foreach ($a in $m.Attachments) {
+        $name = [string]$a.FileName
+        if ($name -notmatch '\.(png|jpe?g|gif|bmp|webp)$') { continue }
+        $cid = ''
+        try { $cid = [string]$a.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x3712001F') } catch {}
+        if (-not $cid) { continue }
+        $n++
+        $path = Join-Path $dir ("$n-" + ($name -replace '[^\w.-]', '_'))
+        try { $a.SaveAsFile($path); $list.Add(@{ path = $path; name = $name; cid = $cid; size = (Get-Item $path).Length }) } catch {}
+    }
+    return $list.ToArray()
+}
 if ($MsgFile) {
     # A .msg file dropped on the CAB page: read it without adding it to the mailbox.
     $m = $session.OpenSharedItem($MsgFile)
     @{ from = [string]($m.SenderName + ' <' + (Get-Smtp $m) + '>'); subject = [string]$m.Subject; text = [string]$m.Body
-       time = (Get-Ms $m.ReceivedTime) } | ConvertTo-Json -Compress -Depth 3
+       time = (Get-Ms $m.ReceivedTime); images = @(Save-Images $m $ImgDir) } | ConvertTo-Json -Compress -Depth 4
     $m.Close(1)
     exit
 }
@@ -59,9 +77,8 @@ if ($BodyId) {
     $m = $session.GetItemFromID($BodyId, $root.StoreID)
     $from = Get-Smtp $m
     if ($SaveTo) { $m.SaveAs($SaveTo, 3) }
-    $date = $m.ReceivedTime
     @{ from = [string]($m.SenderName + ' <' + $from + '>'); subject = [string]$m.Subject; text = [string]$m.Body
-       time = if ($date -is [datetime]) { ([datetimeoffset]$date).ToUnixTimeMilliseconds() } else { 0 } } | ConvertTo-Json -Compress -Depth 3
+       time = (Get-Ms $m.ReceivedTime); images = @(Save-Images $m $ImgDir) } | ConvertTo-Json -Compress -Depth 4
     exit
 }
 $messages = New-Object 'Collections.Generic.List[object]'

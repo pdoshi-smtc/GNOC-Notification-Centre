@@ -106,8 +106,9 @@ test('reference set: decisions and times match past tickets',{skip:!existsSync(n
   const rows=evaluate(rules).filter(r=>r.status!=='no-mail')
   const timed=rows.filter(r=>r.d?.data)
   assert.equal(rows.filter(r=>!r.decisionOk).length,0,'every decision matches')
-  // Known gaps: Skylo end time is only in an image; AT&T/Telia free-text windows; tickets filed from updated mails.
-  assert.ok(timed.filter(r=>r.startOk).length>=89,'start times')
+  // Known gaps for the rules alone: Skylo start and end are only in an image (read by Claude); AT&T/Telia free-text windows;
+  // tickets filed from updated mails.
+  assert.ok(timed.filter(r=>r.startOk).length>=80,'start times')
   assert.ok(timed.filter(r=>r.endOk).length>=80,'end times')
 })
 
@@ -226,4 +227,20 @@ test('service: Claude fills drafts in the background; a failure keeps the rules 
   await plain.scan([{id:'b',folder:'Inbox',email:'orange.support@orange.com',subject:orange.subject,time:1}])
   assert.equal(plain.view('b').ai.status,'off')
   assert.equal(plain.aiStatus().enabled,false)
+})
+
+test('Skylo times come only from the mail body/image, never the subject; images go to Claude',async()=>{
+  const {buildMessage,pickImages}=await import('./claude-fill.mjs')
+  const skylo={from:'Skylo NOC <noc-team@skylo.tech>',subject:'Planned Network Maintenance Notification - Dec 29, 2026; 17:00 UTC.',
+    text:'Dear Team,\nThis is to notify you that our Network Operations Management team has approved a Change Request to commence the software upgrades across our network.\nFor further details, please refer to the Change notification below.'}
+  const d=draft(skylo,rules)
+  assert.equal(d.data.start,null)                                                    // subject time is not used
+  assert.deepEqual(d.missing.slice(0,2),['Planned start','Planned end'])
+  const imgs=[{path:'a/logo.png',size:3000},{path:'a/table.png',size:91000},{path:'a/sig.png',size:57000},{path:'a/doc.pdf',size:90000}]
+  assert.deepEqual(pickImages(imgs).map(i=>i.path),['a/table.png','a/sig.png'])     // tiny logos and non-images skipped
+  const msg=JSON.parse(buildMessage({partner:'Skylo',mail:skylo,fields:d.fields,images:imgs},()=>Buffer.from('PNG')))
+  const content=msg.message.content
+  assert.equal(content[0].type,'text')
+  assert.match(content[0].text,/2 image\(s\) from the email body/)
+  assert.deepEqual(content.slice(1).map(c=>[c.type,c.source.media_type,c.source.data]),[['image','image/png','UE5H'],['image','image/png','UE5H']])
 })

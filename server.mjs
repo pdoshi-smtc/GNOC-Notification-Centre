@@ -49,7 +49,7 @@ async function readBody(id){
   const dir=msgDir+randomUUID()+'/'
   mkdirSync(dir)
   const saved=dir+'mail.msg'
-  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-STA','-File',root+'outlook.ps1','-BodyId',id,'-SaveTo',saved],
+  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-STA','-File',root+'outlook.ps1','-BodyId',id,'-SaveTo',saved,'-ImgDir',dir+'img'],
     {windowsHide:true,timeout:60000,maxBuffer:32*1024*1024})
   const body=JSON.parse(stdout.replace(/^\uFEFF/,''))
   // Attach under the mail's subject, as the hand-made CABs did
@@ -72,8 +72,12 @@ async function readDropped(name,bytes){
   mkdirSync(dir)
   const path=dir+safe
   writeFileSync(path,bytes)
-  if(/\.eml$/i.test(safe)){ const m=parseEml(bytes.toString('latin1')); return {...m,time:Date.parse(m.date)||Date.now(),msgPath:path} }
-  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-STA','-File',root+'outlook.ps1','-MsgFile',path],
+  if(/\.eml$/i.test(safe)){
+    const m=parseEml(bytes.toString('latin1'))
+    const images=(m.images||[]).map((im,i)=>{ mkdirSync(dir+'img',{recursive:true}); const p=dir+'img/'+(i+1)+'-'+im.name.replace(/[^\w.-]/g,'_'); writeFileSync(p,im.data); return {path:p,name:im.name,size:im.data.length} })
+    return {...m,images,time:Date.parse(m.date)||Date.now(),msgPath:path}
+  }
+  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-STA','-File',root+'outlook.ps1','-MsgFile',path,'-ImgDir',dir+'img'],
     {windowsHide:true,timeout:60000,maxBuffer:32*1024*1024})
   return {...JSON.parse(stdout.replace(/^\uFEFF/,'')),msgPath:path}
 }
@@ -110,7 +114,7 @@ let host
 const server=createServer(async(req,res)=>{
   function send(status,body='',type='text/plain'){
     res.writeHead(status,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',
-      'Content-Security-Policy':"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+      'Content-Security-Policy':"default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
       'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'})
     res.end(body)
   }
@@ -125,6 +129,12 @@ const server=createServer(async(req,res)=>{
     try{
       const json=v=>send(200,JSON.stringify(v),'application/json')
       if(req.method==='GET'&&path==='/cab') return json({drafts:cab.list(),jiraBase:jsmConfig.baseUrl,partners:cab.partners(),ai:cab.aiStatus()})
+      if(req.method==='GET'&&path==='/cab/image'){
+        const u=new URL(req.url,'http://x'),img=cab.image(u.searchParams.get('id'),+u.searchParams.get('n'))
+        if(!img) return send(404)
+        const type={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',bmp:'image/bmp',webp:'image/webp'}[img.path.split('.').pop().toLowerCase()]||'application/octet-stream'
+        res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}); return res.end(readFileSync(img.path))
+      }
       if(req.method==='POST'&&path==='/cab/ai'){ await cab.refill(req.headers['x-message']); return send(204) }
       if(req.method==='GET'&&path==='/cab/search'){
         const u=new URL(req.url,'http://x'),q=(u.searchParams.get('q')||'').trim()

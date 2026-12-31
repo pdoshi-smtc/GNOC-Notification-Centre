@@ -18,7 +18,7 @@ export function cabService({readBody,jira,stateFile,rules=loadRules(),log=()=>{}
     let existing=[]
     if(jira&&d.ticket){ try{ existing=await jira.findByPartnerTicket(d.ticket) }catch(e){ log('CAB lookup: '+e.message) } }
     const entry={id,received:mail.time||Date.now(),mail:{from:mail.from||'',subject:mail.subject||'',text:mail.text||''},
-      msgPath:opts.msgPath||null,source:opts.source||'auto',decision:d.decision,partner:d.partner||null,reason:d.reason||'',
+      msgPath:opts.msgPath||null,images:(mail.images||[]).filter(i=>i&&i.path),source:opts.source||'auto',decision:d.decision,partner:d.partner||null,reason:d.reason||'',
       ticket:d.ticket||null,existing,summary:d.summary||null,description:d.descriptionText||null,fields:d.fields||null,missing:d.missing||[]}
     entry.ai={status:aiState.on&&AI_DECISIONS.has(entry.decision)?'queued':'off'}
     drafts.set(id,entry)
@@ -102,7 +102,7 @@ export function cabService({readBody,jira,stateFile,rules=loadRules(),log=()=>{}
     const d=drafts.get(id)
     if(!d) throw Error('No draft for this mail. Refresh the page.')
     if(!String(partner||'').trim()) throw Error('Choose or type a partner.')
-    return build(id,{...d.mail,time:d.received},{force:true,partner:String(partner).trim(),source:d.source,msgPath:d.msgPath})
+    return build(id,{...d.mail,images:d.images,time:d.received},{force:true,partner:String(partner).trim(),source:d.source,msgPath:d.msgPath})
   }
 
   function list(){
@@ -110,7 +110,7 @@ export function cabService({readBody,jira,stateFile,rules=loadRules(),log=()=>{}
     return [...drafts.values()].filter(d=>d.decision!=='ignore'&&!handled[d.id]).sort((a,b)=>b.received-a.received).map(d=>({
       id:d.id,received:d.received,decision:d.decision,partner:d.partner,reason:d.reason,ticket:d.ticket,existing:d.existing,
       missing:d.missing,summary:d.summary,description:d.description,mail:d.mail,source:d.source,attachable:!!d.msgPath,
-      ai:d.ai||{status:'off'},aiWarnings:d.aiWarnings||[],
+      ai:d.ai||{status:'off'},aiWarnings:d.aiWarnings||[],images:(d.images||[]).map((im,n)=>({n,name:im.name,size:im.size})),
       fields:d.fields&&{start:d.fields[fid.plannedStart]||'',end:d.fields[fid.plannedEnd]||'',labels:d.fields.labels||[],
         ...Object.fromEntries(EDITABLE.map(k=>[k,d.fields[fid[k]]?.value||'']))}
     }))
@@ -134,7 +134,8 @@ export function cabService({readBody,jira,stateFile,rules=loadRules(),log=()=>{}
 
   function dismiss(id){ handled[id]={status:'dismissed',at:Date.now()}; save() }
 
-  return {scan,list,view,create,dismiss,addFromOutlook,addMail,setPartner,refill,
+  const image=(id,n)=>drafts.get(id)?.images?.[n]||null
+  return {scan,list,view,image,create,dismiss,addFromOutlook,addMail,setPartner,refill,
     aiStatus:()=>({enabled:aiState.on,reason:aiState.reason,queued:aiState.queue.length+(aiState.busy?1:0)}),
     idle:async()=>{ while(aiState.busy||aiState.queue.length) await new Promise(r=>setTimeout(r,5)) },
     partners:()=>rules.partners.map(p=>p.display||p.name),

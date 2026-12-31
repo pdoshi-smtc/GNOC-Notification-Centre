@@ -43,6 +43,11 @@ function walk(part,acc){
     const b=param(part.headers['content-type'],'boundary'); if(!b) return
     for(const chunk of part.body.split('--'+b).slice(1)){ if(chunk.startsWith('--')) break; walk(split(chunk.replace(/^\r?\n/,'')),acc) }
   }else if(type.startsWith('message/rfc822')) acc.inner??=split(part.body)
+  else if(type.startsWith('image/')&&part.headers['content-id']){   // inline image shown in the body
+    const name=param(part.headers['content-type'],'name')||param(part.headers['content-disposition'],'filename')||'image.'+type.split('/')[1].split(';')[0]
+    if((part.headers['content-transfer-encoding']||'').toLowerCase().trim()==='base64')
+      (acc.images??=[]).push({name,cid:part.headers['content-id'].replace(/[<>]/g,''),data:Buffer.from(part.body.replace(/\s+/g,''),'base64')})
+  }
   else if(type.startsWith('text/plain')&&!/attachment/i.test(part.headers['content-disposition']||'')) acc.plain??=decodeBody(part.body,part.headers)
   else if(type.startsWith('text/html')&&!/attachment/i.test(part.headers['content-disposition']||'')) acc.html??=decodeBody(part.body,part.headers)
 }
@@ -51,6 +56,7 @@ export function parseEml(raw){
   walk(top,acc)
   const h=top.headers
   return {from:decodeWords(h.from||''),to:decodeWords(h.to||''),subject:decodeWords(h.subject||''),date:h.date||'',
+    images:acc.images||[],
     text:(acc.plain&&acc.plain.trim().length>40?acc.plain:htmlToText(acc.html||acc.plain||'')).replace(/\r/g,'').trim()}
 }
 if(process.argv[1]&&import.meta.url.endsWith(process.argv[1].replace(/\\/g,'/').split('/').pop())){
