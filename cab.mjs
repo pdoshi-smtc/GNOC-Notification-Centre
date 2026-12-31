@@ -299,10 +299,34 @@ export function fieldsOf(d,partner,rules){
 }
 
 // One call for the dashboard: classification plus, when useful, a full draft.
-export function draft(mail,rules){
-  const c=classify(mail,rules)
-  if(c.decision==='ignore'||c.decision==='skip') return c
-  const partner=rules.partners.find(p=>p.name===c.partner)
+// Used when the user picks a mail by hand and the sender is not a known partner.
+function genericPartner(name){
+  return {name,labels:[name.replace(/\s+/g,'_')],match:{from:[]},tz:'UTC',
+    start:'(?:Start(?: Date)?(?:/Time)?|Beginning|Begin|From|Window start)[^:\n]{0,25}:\s*([^\n]+)',
+    end:'(?:End(?: Date)?(?:/Time)?|Finish|Until|To|Window end)[^:\n]{0,25}:\s*([^\n]+)',
+    // body lines that are prose, not the subject (first line) or a Start/End/From/To label
+    fields:{details:'all:\\n(?!\\s*(?:Start|End|Begin|Beginning|From|To|Until|Window|Subject|Sent|Date)\\b)([^\\n]{25,})'},title:'{subject|short}',
+    template:{remarks:['Maintenance notification received from {partner}.','Drafted by hand: the sender has no CAB rules yet; check every field.']},
+    defaults:{systemImpact:'Minor / Localized',customerImpact:'No Impact',changeRisk:'Low',customerNotificationRequired:'No'}}
+}
+
+// opts.force: the user chose this mail, so always return a full draft (rules-page skips keep their reason).
+// opts.partner: partner name chosen by the user (overrides detection; unknown names get a generic draft).
+export function draft(mail,rules,opts={}){
+  let c=classify(mail,rules)
+  const want=String(opts.partner||'').toLowerCase()
+  let partner=want?rules.partners.find(p=>p.name.toLowerCase()===want||(p.display||'').toLowerCase()===want):null
+  if(opts.partner&&partner&&partner.name!==c.partner) c={...classify({...mail,from:partner.match.from[0]||mail.from},rules),partner:partner.name}
+  if(!opts.force&&(c.decision==='ignore'||c.decision==='skip')) return c
+  partner??=rules.partners.find(p=>p.name===c.partner)
+  if(opts.force){
+    const name=opts.partner||c.partner
+    if(!partner&&!name) return {...c,decision:'needs-partner',reason:'Choose the partner for this mail.'}
+    partner??=genericPartner(name)
+    if(c.decision==='skip') c={...c,decision:'manual',reason:'Rules page says no CAB: '+c.reason+' Added by hand: create only if it really applies.'}
+    else if(c.decision==='ignore'||!c.partner) c={partner:partner.name,decision:'manual',reason:rules.partners.includes(partner)?'Added by hand.':'Added by hand; '+partner.name+' has no CAB rules yet, so check every field.'}
+    else c={...c,reason:(c.reason?c.reason+' ':'')+'(added by hand)'}
+  }
   const d=parse(mail,partner,rules)
   const fields=fieldsOf(d,partner,rules)
   const missing=[]
@@ -310,7 +334,7 @@ export function draft(mail,rules){
   if(!d.end) missing.push('Planned end')
   if(!d.ticket) missing.push('Partner ticket')
   if(!d.title) missing.push('Activity')
-  return {...c,ticket:d.ticket,summary:fields.summary,descriptionText:descriptionText(d),fields,missing,data:d}
+  return {...c,partner:partner.display||partner.name,ticket:d.ticket,summary:fields.summary,descriptionText:descriptionText(d),fields,missing,data:d}
 }
 
 // Edited description text (the format descriptionText() produces) back to Jira ADF.

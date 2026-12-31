@@ -147,3 +147,34 @@ test('CAB service: drafts partner mail, needs verification, creates once and att
   assert.equal(svc.list().length,0)                         // handled drafts leave the list
   await assert.rejects(svc.create('m1',{verified:true}),/Already created/)
 })
+
+test('mails added by hand: unknown sender asks for a partner; skipped notices still draft; dismissed mail comes back',async()=>{
+  const {cabService}=await import('./cab-service.mjs')
+  const jira={baseUrl:'https://jira.example',myself:async()=>({accountId:'me'}),findByPartnerTicket:async()=>[],
+    createIssue:async()=>'GNOC-5',attach:async()=>{}}
+  const svc=cabService({rules,jira,readBody:async id=>({...orange,time:9,msgPath:'C:/tmp/'+id+'.msg'})})
+  // pasted mail from an unknown carrier
+  const e=await svc.addMail({from:'noc@newcarrier.example',subject:'Planned maintenance on core router',
+    text:'Start Time: 2027-01-20 22:00 UTC\nEnd Time: 2027-01-21 02:00 UTC'},{source:'paste'})
+  assert.equal(svc.view(e.id).decision,'needs-partner')
+  const p=await svc.setPartner(e.id,'NewCarrier')
+  const v=svc.view(p.id)
+  assert.equal(v.decision,'manual')
+  assert.equal(v.fields.start,'2027-01-20T22:00:00.000Z')
+  assert.deepEqual(v.fields.labels,['NewCarrier'])
+  assert.equal(v.attachable,false)
+  // a notice the rules page excludes still drafts when added by hand, with the reason kept
+  const n=await svc.addMail({from:'noreply@velosiot.com',subject:'Velos IoT Service Update Maintenance - Velos IoT Monthly Release 8.160',
+    text:'Service Impacted: Nomad Platform\nStart Time: January 5, 2027 09:00 UTC\nEnd Time: January 5, 2027 13:00 UTC'},{source:'file',msgPath:'C:/tmp/x.msg'})
+  assert.equal(svc.view(n.id).decision,'manual')
+  assert.match(svc.view(n.id).reason,/Rules page says no CAB: Nomad/)
+  // picked from the Outlook search after being dismissed
+  await svc.scan([{id:'o1',folder:'Inbox',email:'orange.support@orange.com',subject:orange.subject,time:9}])
+  svc.dismiss('o1')
+  assert.equal(svc.view('o1'),undefined)
+  const back=await svc.addFromOutlook('o1')
+  assert.equal(svc.view(back.id).decision,'create')
+  assert.equal(svc.view(back.id).source,'search')
+  await svc.create('o1',{verified:true})
+  await assert.rejects(svc.addFromOutlook('o1'),/already created/)
+})

@@ -8,6 +8,7 @@ import {exchangeCode,readSlack,openSlack,SCOPES} from './slack.mjs'
 import {readOpenAlerts} from './jsm.mjs'
 import {jiraClient} from './jira-cab.mjs'
 import {cabService} from './cab-service.mjs'
+import {parseEml} from './tools/eml-to-text.mjs'
 import {tmpdir} from 'node:os'
 import {mkdirSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -56,6 +57,25 @@ async function readBody(id){
   try{ renameSync(saved,named); msgPath=named }catch{ if(existsSync(saved)) msgPath=saved }
   return {...body,msgPath}
 }
+async function searchOutlook(q,days,inBody){
+  const args=['-NoProfile','-NonInteractive','-STA','-File',root+'outlook.ps1','-Search',q,'-Days',String(days)]
+  if(inBody) args.push('-InBody')
+  const {stdout}=await run('powershell.exe',args,{windowsHide:true,timeout:300000,maxBuffer:16*1024*1024})
+  return JSON.parse(stdout.replace(/^\uFEFF/,'')).results||[]
+}
+// A dropped .msg/.eml: saved for the Jira attachment, then read (.msg through Outlook, .eml directly).
+async function readDropped(name,bytes){
+  const safe=String(name||'mail').replace(/[<>:"/\\|?*;\x00-\x1f]/g,'_').slice(0,140)
+  if(!/\.(msg|eml)$/i.test(safe)) throw Error('Drop a .msg or .eml file (drag the mail from Outlook, or save it first).')
+  const dir=msgDir+randomUUID()+'/'
+  mkdirSync(dir)
+  const path=dir+safe
+  writeFileSync(path,bytes)
+  if(/\.eml$/i.test(safe)){ const m=parseEml(bytes.toString('latin1')); return {...m,time:Date.parse(m.date)||Date.now(),msgPath:path} }
+  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-STA','-File',root+'outlook.ps1','-MsgFile',path],
+    {windowsHide:true,timeout:60000,maxBuffer:32*1024*1024})
+  return {...JSON.parse(stdout.replace(/^\uFEFF/,'')),msgPath:path}
+}
 const cab=jsmConfig&&cabService({readBody,jira:jiraClient(jsmConfig),stateFile:root+'cab-state.json',log:m=>console.log(m)})
 async function read(){
   const mail=await outlook()
@@ -100,7 +120,32 @@ const server=createServer(async(req,res)=>{
   if(path.startsWith('/cab/')||path==='/cab'){
     if(!cab) return send(503,'Jira is not configured (.env).')
     try{
-      if(req.method==='GET'&&path==='/cab') return send(200,JSON.stringify({drafts:cab.list(),jiraBase:jsmConfig.baseUrl}),'application/json')
+      const json=v=>send(200,JSON.stringify(v),'application/json')
+      if(req.method==='GET'&&path==='/cab') return json({drafts:cab.list(),jiraBase:jsmConfig.baseUrl,partners:cab.partners()})
+      if(req.method==='GET'&&path==='/cab/search'){
+        const u=new URL(req.url,'http://x'),q=(u.searchParams.get('q')||'').trim()
+        if(q.length<3) throw Error('Type at least 3 characters: a partner ticket number, subject words or the sender.')
+        const days=Math.min(Math.max(parseInt(u.searchParams.get('days'))||30,1),365)
+        return json({results:await searchOutlook(q,days,u.searchParams.get('body')==='1')})
+      }
+      if(req.method==='POST'&&path==='/cab/add-outlook'){
+        const b=JSON.parse(await readJson(req))
+        return json({draft:cab.view((await cab.addFromOutlook(b.id,b.partner||undefined)).id)})
+      }
+      if(req.method==='POST'&&path==='/cab/upload'){
+        const mail=await readDropped(decodeURIComponent(req.headers['x-filename']||''),await readRaw(req,25e6))
+        const e=await cab.addMail(mail,{source:'file',msgPath:mail.msgPath,partner:req.headers['x-partner']?decodeURIComponent(req.headers['x-partner']):undefined})
+        return json({draft:cab.view(e.id)})
+      }
+      if(req.method==='POST'&&path==='/cab/paste'){
+        const b=JSON.parse(await readJson(req))
+        const e=await cab.addMail({from:b.from||'',subject:b.subject||'',text:b.text||'',time:Date.now()},{source:'paste',partner:b.partner||undefined})
+        return json({draft:cab.view(e.id)})
+      }
+      if(req.method==='POST'&&path==='/cab/partner'){
+        const b=JSON.parse(await readJson(req))
+        return json({draft:cab.view((await cab.setPartner(b.id,b.partner)).id)})
+      }
       if(req.method==='POST'&&path==='/cab/create'){
         const body=JSON.parse(await readJson(req))
         return send(200,JSON.stringify(await cab.create(body.id,body.edits||{})),'application/json')
@@ -126,6 +171,14 @@ const server=createServer(async(req,res)=>{
   const {messages,...summary}=state
   send(200,JSON.stringify(path==='/mail'?state:summary),'application/json')
 })
+function readRaw(req,limit){
+  return new Promise((resolve,reject)=>{
+    const parts=[];let size=0
+    req.on('data',c=>{size+=c.length;if(size>limit){reject(Error('File too large'));req.destroy()}else parts.push(c)})
+    req.on('end',()=>resolve(Buffer.concat(parts)))
+    req.on('error',reject)
+  })
+}
 function readJson(req){
   return new Promise((resolve,reject)=>{
     let data=''

@@ -15,7 +15,9 @@ async function call(path,{method='GET',headers={},body}={}){
 const toInput=iso=>iso?new Date(iso).toISOString().slice(0,16):''
 const fromInput=v=>v?v+':00Z':''
 const when=t=>t?new Date(t).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''
-const BADGE={create:['New CAB','b-create'],review:['Needs decision','b-review'],update:['Follow-up','b-update'],skip:['No CAB','b-skip']}
+const BADGE={create:['New CAB','b-create'],review:['Needs decision','b-review'],update:['Follow-up','b-update'],skip:['No CAB','b-skip'],
+  manual:['Added by hand','b-manual'],'needs-partner':['Choose partner','b-review']}
+const SOURCE={search:'from Outlook search',file:'from a dropped file',paste:'from pasted text'}
 
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function link(key){const a=el('a',null,key);a.href=jiraBase+'/browse/'+key;a.target='_blank';a.rel='noreferrer';return a}
@@ -27,7 +29,7 @@ function renderList(){
     const b=el('button','cab-item'+(current?.id===d.id?' selected':''))
     const [label,cls]=BADGE[d.decision]||[d.decision,'']
     const top=el('div','cab-item-top');top.append(el('span','badge '+cls,label),el('span','cab-time',when(d.received)))
-    b.append(top,el('div','cab-item-partner',d.partner+(d.ticket?' · '+d.ticket:'')),el('div','cab-item-subject',d.mail?.subject||''))
+    b.append(top,el('div','cab-item-partner',(d.partner||'Unknown sender')+(d.ticket?' · '+d.ticket:'')),el('div','cab-item-subject',d.mail?.subject||''))
     if(d.decision==='update'&&d.existing?.length) b.append(el('div','cab-item-note','Existing: '+d.existing.map(x=>x.key).join(', ')))
     b.onclick=()=>open(d.id)
     return b
@@ -46,6 +48,7 @@ function renderList(){
 
 function open(id){
   current=drafts.find(d=>d.id===id)
+  if(current) $('addView').hidden=true
   renderList()
   $('cabPlaceholder').hidden=!!current
   $('cabView').hidden=!current
@@ -67,7 +70,13 @@ function open(id){
     if(d.reason&&d.decision==='create') lines.push(d.reason)
     lines.forEach(l=>{ const p=el('div',null,l); if(l.startsWith('A CAB already')) d.existing.forEach((x,i)=>{ if(i) p.append(', '); p.append(link(x.key)) }); notice.append(p) })
   }
+  if(d.decision==='needs-partner'||d.decision==='manual'){
+    notice.classList.add('n-review')
+    notice.append(el('div',null,d.decision==='needs-partner'?'The sender is not a known partner. Type or choose the partner above the summary, then click Re-draft.':d.reason))
+  }
+  if(d.source&&d.source!=='auto') notice.append(el('div','muted','Added by hand '+(SOURCE[d.source]||'')+'.'+(d.attachable?'':' No mail file to attach.')))
   notice.hidden=!notice.childNodes.length
+  $('fPartner').value=d.partner||''
   const f=d.fields||{}
   $('fSummary').value=d.summary||''
   $('fStart').value=toInput(f.start); $('fEnd').value=toInput(f.end)
@@ -75,6 +84,7 @@ function open(id){
   $('fLabels').value=(f.labels||[]).join(', ')
   $('fDescription').value=d.description||''
   $('fVerified').checked=false
+  $('fVerified').disabled=!d.fields
   $('create').disabled=true
   $('cabResult').textContent=''
 }
@@ -89,9 +99,11 @@ async function load(){
   try{
     const data=await call('cab')
     drafts=data.drafts; jiraBase=data.jiraBase
+    if(data.partners&&!$('partnerList').children.length) $('partnerList').replaceChildren(...data.partners.map(p=>new Option(p,p)))
     $('cabWarning').hidden=true
     if(current&&!drafts.some(d=>d.id===current.id)) current=null
     renderList()
+    if(!$('addView').hidden) return
     if(!current&&drafts.some(d=>d.decision!=='skip')) open(drafts.find(d=>d.decision!=='skip').id)
     else if(!current){ $('cabView').hidden=true; $('cabPlaceholder').hidden=false }
   }catch(e){ $('cabWarning').hidden=false; $('cabWarning').textContent=e.message||'Could not load CAB drafts.' }
@@ -154,3 +166,83 @@ ${e.description}`
 }
 load()
 setInterval(load,30000)
+
+// ----- add a mail by hand: search Outlook, drop a file, paste text -----
+async function added(r,status){
+  status.textContent=''
+  await load()
+  $('addView').hidden=true
+  open(r.draft.id)
+}
+function showAdd(){
+  current=null; renderList()
+  $('addView').hidden=false; $('cabView').hidden=true; $('cabPlaceholder').hidden=true
+  $('searchQ').focus()
+}
+$('addOpen').onclick=showAdd
+$('addClose').onclick=()=>{ $('addView').hidden=true; load() }
+for(const t of document.querySelectorAll('[data-tab]')) t.onclick=()=>{
+  for(const x of document.querySelectorAll('[data-tab]')) x.setAttribute('aria-selected',String(x===t))
+  for(const p of document.querySelectorAll('[data-panel]')) p.hidden=p.dataset.panel!==t.dataset.tab
+}
+const partnerChoice=()=>$('addPartner').value.trim()
+
+$('searchForm').onsubmit=async e=>{
+  e.preventDefault()
+  const st=$('searchStatus'),box=$('searchResults')
+  st.textContent=$('searchBody').checked?'Searching subject, sender and body… this can take a couple of minutes.':'Searching…'
+  box.replaceChildren()
+  try{
+    const q=new URLSearchParams({q:$('searchQ').value.trim(),days:$('searchDays').value,body:$('searchBody').checked?'1':'0'})
+    const {results}=await call('cab/search?'+q)
+    st.textContent=results.length?results.length+(results.length>=50?'+ (showing the first 50)':'')+' mail'+(results.length===1?'':'s')+' found.':'No mail found. Try fewer words, a longer period, or tick "Also search the message body".'
+    box.replaceChildren(...results.sort((a,b)=>b.time-a.time).map(r=>{
+      const row=el('div','result')
+      const info=el('div','result-info')
+      info.append(el('div','cab-item-subject strong',r.subject||'(No subject)'),el('div','muted',(r.sender||'')+' · '+(r.email||'')+' · '+r.folder+' · '+new Date(r.time).toLocaleString()))
+      const b=el('button','primary small','Draft CAB')
+      b.onclick=async()=>{
+        b.disabled=true; b.textContent='Drafting…'
+        try{ await added(await call('cab/add-outlook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:r.id,partner:partnerChoice()})}),st) }
+        catch(err){ st.textContent=err.message; b.disabled=false; b.textContent='Draft CAB' }
+      }
+      row.append(info,b)
+      return row
+    }))
+  }catch(err){ st.textContent=err.message }
+}
+
+async function upload(file){
+  const st=$('fileStatus')
+  if(!file) return
+  if(!/\.(msg|eml)$/i.test(file.name)){ st.textContent='Only .msg or .eml files can be used.'; return }
+  st.textContent='Reading '+file.name+'…'
+  try{
+    const headers={'X-Filename':encodeURIComponent(file.name)}
+    if(partnerChoice()) headers['X-Partner']=encodeURIComponent(partnerChoice())
+    await added(await call('cab/upload',{method:'POST',headers,body:file}),st)
+  }catch(err){ st.textContent=err.message }
+}
+const zone=$('dropZone')
+zone.ondragover=e=>{ e.preventDefault(); zone.classList.add('over') }
+zone.ondragleave=()=>zone.classList.remove('over')
+zone.ondrop=e=>{ e.preventDefault(); zone.classList.remove('over'); upload(e.dataTransfer.files[0]) }
+$('fileInput').onchange=()=>{ upload($('fileInput').files[0]); $('fileInput').value='' }
+
+$('pasteForm').onsubmit=async e=>{
+  e.preventDefault()
+  const st=$('pasteStatus'); st.textContent='Drafting…'
+  try{
+    await added(await call('cab/paste',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({from:$('pasteFrom').value,subject:$('pasteSubject').value,text:$('pasteText').value,partner:partnerChoice()})}),st)
+    $('pasteForm').reset()
+  }catch(err){ st.textContent=err.message }
+}
+
+$('redraft').onclick=async()=>{
+  if(!current) return
+  $('cabResult').textContent='Re-drafting…'
+  try{ const r=await call('cab/partner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:current.id,partner:$('fPartner').value})})
+    await load(); open(r.draft.id) }
+  catch(err){ $('cabResult').textContent=err.message }
+}

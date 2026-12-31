@@ -41,4 +41,14 @@ Each draft shows the partner mail next to the ticket that would be created: summ
 - If a CAB already mentions the partner ticket number, the draft links to it so you do not create a duplicate.
 - **Copy for Claude** copies the mail, draft and rules as a prompt you can paste into Claude Desktop to double-check a draft.
 
+### Adding a mail the dashboard missed
+
+Click **+ Add a mail** on the CAB drafts page. Mail added this way always gets a full draft, even when the rules page says no CAB (the reason is shown so you can decide).
+
+- **Search Outlook:** type the partner ticket number (fastest and most exact, e.g. `T611228636`, `CN:120040-1`, `TIS-26-PW0227`), subject words or the sender, pick a period and click **Search**. It looks in the Inbox and all subfolders, Sent Items and Deleted Items, read or unread. Tick **Also search the message body** if nothing turns up (slower). Click **Draft CAB** on the right mail.
+- **Drop a .msg / .eml file:** drag a mail from Outlook, or a saved file, onto the drop area. Use this for mail outside your mailbox, such as a shared NOC mailbox or a forward. The file is attached to the CAB.
+- **Paste text:** paste the sender, subject and body. The original mail cannot be attached this way.
+
+If the sender is not a known partner, type or choose the partner and click **Re-draft with this partner**. For a partner with no rules yet you get a generic draft to complete by hand; ask Claude (create-cab skill) to add its format to `cab-rules/partners.json` so the next notice is drafted automatically.
+
 Created and dismissed drafts are remembered in `cab-state.json` (git-ignored). The rules live in `cab-rules/partners.json` and are explained in `cab-rules/ANALYSIS.md`. To re-check them against past tickets, export the reference set with `node tools/export-cab-reference.mjs` and run `node tools/evaluate-cab-rules.mjs`.
