@@ -40,6 +40,8 @@ test('parses dates in the partners\' formats and zones',()=>{
   assert.equal(iso(parseDate('2026-11-14 06:00','America/Los_Angeles')),'2026-11-14T14:00')
   assert.equal(iso(parseDate('03.11.2026, 09:00 PM')),'2026-11-03T21:00')
   assert.equal(iso(parseDate('25 November 2026 05:00')),'2026-11-25T05:00')
+  assert.equal(iso(parseDate('04 March 11:00','UTC',Date.UTC(2026,11,31))),'2027-03-04T11:00')   // no year: next occurrence
+  assert.equal(iso(parseDate('20 December 11:00','UTC',Date.UTC(2026,11,31))),'2026-12-20T11:00')
   assert.equal(fmtUtc(Date.UTC(2026,5,17,19,30)),'17-Jun-2026 19:30 UTC')
 })
 
@@ -56,7 +58,7 @@ test('Orange mail becomes a complete External CAB draft',()=>{
   assert.equal(f.customfield_10004.value,'Moderate / Limited')            // Mini-failure
   assert.equal(f.customfield_10126.value,'Yes')
   assert.deepEqual(f.labels,['Orange','Orange_901'])
-  assert.equal(f.customfield_10010,'14')
+  assert.equal(f.customfield_10010,undefined)                             // not settable via the create API
   assert.match(d.descriptionText,/1\. Basic Details[\s\S]*Start Time: 12-Jan-2027 05:00 UTC \(06:00 UTC\+01:00\)[\s\S]*6\. GNOC Remarks/)
   assert.equal(f.description.type,'doc')
 })
@@ -101,4 +103,41 @@ test('reference set: decisions and times match past tickets',{skip:!existsSync(n
   // Known gaps: Skylo end time is only in an image; AT&T/Telia free-text windows; tickets filed from updated mails.
   assert.ok(timed.filter(r=>r.startOk).length>=89,'start times')
   assert.ok(timed.filter(r=>r.endOk).length>=80,'end times')
+})
+
+test('description text round-trips to Jira ADF',async()=>{
+  const {textToAdf}=await import('./cab.mjs')
+  const adf=textToAdf('1. Basic Details\n\t• Type: Planned Maintenance\n\t• Nature: X\n2. Time Window\n\t• Start Time: 12-Jan-2027 05:00 UTC')
+  assert.deepEqual(adf.content.map(n=>n.type),['orderedList','bulletList','orderedList','bulletList'])
+  assert.equal(adf.content[1].content.length,2)
+  assert.equal(adf.content[2].attrs.order,2)
+  assert.equal(adf.content[3].content[0].content[0].content[0].text,'Start Time: 12-Jan-2027 05:00 UTC')
+})
+
+test('CAB service: drafts partner mail, needs verification, creates once and attaches the mail',async()=>{
+  const {cabService}=await import('./cab-service.mjs')
+  const created=[],attached=[]
+  const jira={baseUrl:'https://jira.example',myself:async()=>({accountId:'me-1'}),
+    findByPartnerTicket:async t=>t==='T600000001'?[]:[{key:'GNOC-1',status:'Open'}],
+    createIssue:async f=>{created.push(f);return 'GNOC-99'},attach:async(k,p)=>attached.push([k,p])}
+  const svc=cabService({rules,jira,readBody:async()=>({...orange,time:5,msgPath:'C:/tmp/mail.msg'})})
+  await svc.scan([{id:'m1',folder:'Inbox',sender:'Orange Support',email:'orange.support@orange.com',subject:orange.subject,time:5},
+    {id:'m2',folder:'Inbox',sender:'Colleague',email:'someone@example.com',subject:'Lunch',time:6}])
+  const list=svc.list()
+  assert.equal(list.length,1)
+  assert.equal(list[0].decision,'create')
+  assert.equal(list[0].fields.start,'2027-01-12T05:00:00.000Z')
+  assert.equal(svc.count(),1)
+  await assert.rejects(svc.create('m1',{}),/Confirm/)
+  await assert.rejects(svc.create('m1',{verified:true,summary:'Orange: Planned Maintenance on TBD -- T600000001'}),/TBD/)
+  const r=await svc.create('m1',{verified:true,summary:'Orange: edited',start:'2027-01-12T06:00:00Z',changeRisk:'Low',labels:['Orange'],description:'1. Basic Details\n\t• Type: Planned'})
+  assert.equal(r.key,'GNOC-99')
+  assert.equal(created[0].summary,'Orange: edited')
+  assert.equal(created[0].customfield_10044,'2027-01-12T06:00:00.000Z')
+  assert.equal(created[0].customfield_10006.value,'Low')
+  assert.deepEqual(created[0].assignee,{accountId:'me-1'})
+  assert.deepEqual(created[0].labels,['Orange'])
+  assert.deepEqual(attached,[['GNOC-99','C:/tmp/mail.msg']])
+  assert.equal(svc.list().length,0)                         // handled drafts leave the list
+  await assert.rejects(svc.create('m1',{verified:true}),/Already created/)
 })

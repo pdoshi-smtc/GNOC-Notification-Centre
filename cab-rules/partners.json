@@ -3,12 +3,11 @@
   "fixed": {
     "project": "GNOC",
     "issuetype": "Change",
-    "requestType": "14",
     "changeType": "External",
     "approverAccountId": "712020:40086bc9-8591-42b5-9291-282bb649702d",
     "approverName": "Asim Khamari",
     "changeReason": "Maintenance",
-    "priority": "P4-Low"
+    "_doc": "Assignee is the Jira user in .env at creation time. Request type and priority are not on the create screen, so Jira applies its defaults."
   },
   "fieldIds": {
     "changeType": "customfield_10005",
@@ -19,8 +18,7 @@
     "changeReason": "customfield_10007",
     "customerNotificationRequired": "customfield_10126",
     "plannedStart": "customfield_10044",
-    "plannedEnd": "customfield_10045",
-    "requestType": "customfield_10010"
+    "plannedEnd": "customfield_10045"
   },
   "updates": {
     "_doc": "A mail matching a partner 'update' pattern is a follow-up (rescheduled / cancelled / modified). No CAB is drafted: the dashboard looks up the existing GNOC ticket by partner ticket number and tells the user its key and what changed.",
@@ -57,7 +55,7 @@
         "from": [
           "dna.fi"
         ],
-        "subject": "Advance notice|CT\\d{6}"
+        "subject": "^Advance notice"
       },
       "ticket": "TICKET ID:\\s*(CT\\d+)",
       "ids": {
@@ -689,7 +687,7 @@
           "service-now.com",
           "t-mobile.com"
         ],
-        "subject": "Outage Alert|Maintenance|Notification"
+        "subject": "^Outage Alert:|Maintenance|Planned (work|outage)"
       },
       "ticket": "Ref:\\s*(MSG\\S+)",
       "start": "Begin Date:\\s*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})",
@@ -789,13 +787,14 @@
       "fields": {
         "heading": "Planned Maintenance: ([^\\n]+?) - \\d",
         "region": "Infobip Maintenance - ([^-]+?) - ",
-        "details": "Upcoming scheduled maintenance notice\\s*([\\s\\S]+?)(?:Affected services|Start time)",
-        "services": "Affected services:\\s*([\\s\\S]+?)(?:Any disruptions|\\n\\n)"
+        "details": "Upcoming scheduled maintenance notice\\s*([\\s\\S]+?)(?:Affected services|SSL Certificate information|Start time|No action is required)",
+        "services": "Affected services:\\s*([\\s\\S]+?)(?:Any disruptions|\\n\\n)",
+        "what": "Infobip Maintenance - (?:[^-\\n]+ - Planned Maintenance: )?(.+?) - \\d{1,2} \\w+ \\d{4}"
       },
       "start": "Start \\(UTC\\):\\s*([^\\n]+)",
-      "title": "{heading|line}",
+      "title": "{heading|line}||{what|line}",
       "template": {
-        "nature": "{heading|line}",
+        "nature": "{heading|line}||{what|line}",
         "geo": "{region}",
         "platform": "Infobip messaging platform",
         "services": "{services|line}",

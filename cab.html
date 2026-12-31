@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CAB drafts · Notification Centre</title><link rel="stylesheet" href="/style.css">
+<script type="module" src="/cab-client.mjs"></script>
+</head>
+<body class="cab-page">
+<header><div class="wrap bar"><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" width="25" height="25" rx="5" fill="#48bfff"/><path d="M1 9h30v17q0 4-4 4H5q-4 0-4-4Z" fill="#2474ee"/><path d="M1 10l15 11 15-11" fill="#0a50bd" stroke="white" stroke-width="2"/></svg>CAB drafts <span>External change tickets from partner mail</span></div><a id="back" href="/">← Mail dashboard</a></div></header>
+<main class="wrap cab-wrap">
+<div id="cabWarning" role="alert" hidden></div>
+<div class="cab-layout">
+<aside class="cab-list" aria-label="Drafts">
+<div class="cab-list-head"><h2>To review</h2><strong id="cabCount">—</strong></div>
+<div id="cabItems"></div>
+<div id="cabEmpty">Loading…</div>
+<details id="skipped" hidden><summary>No CAB needed (<span id="skipCount">0</span>)</summary><div id="skipItems"></div></details>
+</aside>
+<section class="cab-detail" aria-live="polite">
+<div id="cabPlaceholder" class="cab-placeholder">Choose a draft on the left to check it against the mail.</div>
+<div id="cabView" hidden>
+<div class="cab-columns">
+<article class="cab-mail">
+<h3>Partner mail</h3>
+<dl><dt>From</dt><dd id="mFrom"></dd><dt>Subject</dt><dd id="mSubject"></dd><dt>Received</dt><dd id="mReceived"></dd></dl>
+<pre id="mBody"></pre>
+</article>
+<form id="cabForm" class="cab-form" autocomplete="off">
+<h3>Ticket to create</h3>
+<div id="cabNotice" class="cab-notice" hidden></div>
+<label class="full">Summary<input id="fSummary" required></label>
+<div class="fixed"><span><b>Project</b>GNOC · Change</span><span><b>Change type</b>External</span><span><b>Approver</b>Asim Khamari</span><span><b>Assignee</b>You</span></div>
+<label>Planned start (UTC)<input id="fStart" type="datetime-local" required></label>
+<label>Planned end (UTC)<input id="fEnd" type="datetime-local" required></label>
+<label>System Impact<select id="fsystemImpact"><option>Minor / Localized</option><option>Moderate / Limited</option><option>Significant / Large</option><option>Extensive / Widespread</option></select></label>
+<label>Customer Impact<select id="fcustomerImpact"><option>No Impact</option><option>Single Customer Impact</option><option>Multiple Customer Impact</option></select></label>
+<label>Change risk<select id="fchangeRisk"><option>Low</option><option>Medium</option><option>High</option><option>Critical</option></select></label>
+<label>Change reason<select id="fchangeReason"><option>Maintenance</option><option>Upgrade</option><option>Repair</option><option>New functionality</option><option>Other</option></select></label>
+<label>Customer notification required?<select id="fcustomerNotificationRequired"><option>No</option><option>Yes</option></select></label>
+<label>Labels (comma separated)<input id="fLabels"></label>
+<label class="full">Description<textarea id="fDescription" rows="22" spellcheck="true"></textarea></label>
+<label class="verify full"><input id="fVerified" type="checkbox"> I have checked these details against the partner mail.</label>
+<div class="cab-actions">
+<button id="create" type="submit" class="primary" disabled>Create in Jira</button>
+<button id="copyClaude" type="button" title="Copy the mail, draft and rules as a prompt for Claude Desktop">Copy for Claude</button>
+<button id="dismiss" type="button" class="quiet">Dismiss</button>
+</div>
+<div id="cabResult" role="status"></div>
+</form>
+</div>
+</div>
+</section>
+</div>
+</main></body></html>

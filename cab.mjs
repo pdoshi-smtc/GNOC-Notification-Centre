@@ -67,7 +67,8 @@ function zonedToUtc(y,mo,d,h,mi,tz){
 
 // Forgiving date parser for the formats partners use. Returns epoch ms (UTC) or null.
 // defaultTz: IANA zone or 'UTC', used when the string carries no zone of its own.
-export function parseDate(str,defaultTz='UTC'){
+// ref: when the mail arrived, used to supply a missing year (the next such date on or after ~60 days before ref).
+export function parseDate(str,defaultTz='UTC',ref=Date.now()){
   if(!str) return null
   let s=' '+str.replace(/\bat\b/gi,' ').replace(/[,;()]/g,' ')+' '
   let offset=null,tz=null
@@ -95,6 +96,7 @@ export function parseDate(str,defaultTz='UTC'){
   if(name){
     mo=MONTHS[name]||MONTHS[name.slice(0,3)]
     y=nums.find(n=>n>1900); d=nums.find(n=>n>=1&&n<=31&&n!==y)
+    if(!y&&d){ const r=new Date(ref); y=r.getUTCFullYear(); if(Date.UTC(y,mo-1,d)<ref-60*86400000) y++ }
   }else{
     const iso=s.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/)
     const eu=s.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/)
@@ -196,7 +198,8 @@ export function parse(mail,partner,rules){
       if(uniq.length>1) vars.alternates=uniq.slice(1).map(([s,e])=>fmtUtc(parseDate(s,tz))+' → '+fmtUtc(parseDate(e,tz))).join('; ') }
   }
   startRaw??=capture(partner.start,hay); endRaw??=capture(partner.end,hay)
-  let start=parseDate(startRaw,tz),end=parseDate(endRaw,tz)
+  const ref=mail.time||Date.parse(mail.date)||Date.now()
+  let start=parseDate(startRaw,tz,ref),end=parseDate(endRaw,tz,ref)
   if(start&&end&&end<=start&&!/\d{4}/.test(endRaw||'')) end+=86400000      // window crossing midnight
   if(start&&!end&&vars.durationHours) end=start+parseFloat(vars.durationHours)*3600000
   const emergency=re(rules.emergency).test(subject)
@@ -265,6 +268,7 @@ export function descriptionAdf(d){
   return {type:'doc',version:1,content}
 }
 
+// Request type and priority are not on Jira's create screen for GNOC Change, so they are not sent.
 export function fieldsOf(d,partner,rules){
   const fx=rules.fixed,id=rules.fieldIds
   let values={changeReason:fx.changeReason,...partner.defaults}
@@ -281,8 +285,6 @@ export function fieldsOf(d,partner,rules){
     summary:summaryOf(d),
     description:descriptionAdf(d),
     labels,
-    priority:{name:fx.priority},
-    [id.requestType]:fx.requestType,
     [id.changeType]:opt(fx.changeType),
     [id.approvers]:[{accountId:fx.approverAccountId}],
     [id.systemImpact]:opt(values.systemImpact),
@@ -308,4 +310,44 @@ export function draft(mail,rules){
   if(!d.ticket) missing.push('Partner ticket')
   if(!d.title) missing.push('Activity')
   return {...c,ticket:d.ticket,summary:fields.summary,descriptionText:descriptionText(d),fields,missing,data:d}
+}
+
+// Edited description text (the format descriptionText() produces) back to Jira ADF.
+export function textToAdf(text){
+  const para=t=>({type:'paragraph',content:t?[{type:'text',text:t}]:[]})
+  const content=[]
+  let bullets=null
+  for(const raw of String(text).replace(/\r/g,'').split('\n')){
+    const line=raw.trim()
+    if(!line){ bullets=null; continue }
+    const head=line.match(/^(\d+)\.\s+(.+)$/)
+    const bullet=line.match(/^[•\-*]\s*(.*)$/)
+    if(head){ bullets=null; content.push({type:'orderedList',attrs:{order:+head[1]},content:[{type:'listItem',content:[para(head[2])]}]}) }
+    else if(bullet){
+      if(!bullets){ bullets={type:'bulletList',content:[]}; content.push(bullets) }
+      bullets.content.push({type:'listItem',content:[para(bullet[1])]})
+    }else{ bullets=null; content.push(para(line)) }
+  }
+  return {type:'doc',version:1,content}
+}
+
+// Final Jira fields: the draft's fields with the user's verified edits applied.
+export const EDITABLE=['systemImpact','customerImpact','changeRisk','changeReason','customerNotificationRequired']
+export function applyEdits(fields,edits,rules,assigneeAccountId){
+  const id=rules.fieldIds
+  const out={...fields}
+  if(edits.summary) out.summary=String(edits.summary).trim()
+  if(edits.description!=null) out.description=textToAdf(edits.description)
+  for(const k of EDITABLE) if(edits[k]) out[id[k]]={value:edits[k]}
+  for(const [k,f] of [['start','plannedStart'],['end','plannedEnd']]){
+    if(edits[k]){ const t=Date.parse(edits[k]); if(Number.isNaN(t)) throw Error('Invalid '+k+' time'); out[id[f]]=new Date(t).toISOString() }
+  }
+  if(Array.isArray(edits.labels)) out.labels=edits.labels.map(s=>String(s).trim().replace(/\s+/g,'_')).filter(Boolean)
+  if(assigneeAccountId) out.assignee={accountId:assigneeAccountId}
+  const problems=[]
+  if(!out.summary||/\bTBD\b/.test(out.summary)) problems.push('Summary still contains TBD')
+  if(!out[id.plannedStart]) problems.push('Planned start is missing')
+  if(!out[id.plannedEnd]) problems.push('Planned end is missing')
+  if(out[id.plannedStart]&&out[id.plannedEnd]&&out[id.plannedEnd]<=out[id.plannedStart]) problems.push('Planned end is before planned start')
+  return {fields:out,problems}
 }
