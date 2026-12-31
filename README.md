@@ -1,4 +1,4 @@
-﻿# Local Outlook dashboard
+﻿# GNOC-Notification-Centre
 
 Double-click **Start Dashboard.cmd** on Windows. Keep the launcher window and Outlook (classic) open under the same Windows account, at normal privileges. The launcher opens a private local browser tab. Close the launcher to stop polling.
 
