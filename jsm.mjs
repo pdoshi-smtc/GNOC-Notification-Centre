@@ -1,6 +1,6 @@
 const ENDPOINT='/gateway/api/jsm/ops/web/3a7467b6-6c2f-4bfc-a2d9-21020a74bee4/v1/alerts'
 const MAX=2000
-const QUERY='(status:open AND details.key = "Environment" AND (details.value = "Production" OR details.value = "Operations") AND tag != "autoclose_maintenance" AND (priority = "P1" OR priority = "P2" OR priority = "P3") AND NOT (detailsPair("incident-alert-type":"owner") OR detailsPair("incident-alert-type":"responder") OR detailsPair("incident-alert-type":"associated"))) OR (status:open AND integration.name:"External NOC")'
+const QUERY='(status:open AND details.key = "Environment" AND (details.value = "Production" OR details.value = "Operations") AND tag != "autoclose_maintenance" AND (priority = "P1" OR priority = "P2" OR priority = "P3" OR priority = "P4" OR priority = "P5") AND NOT (detailsPair("incident-alert-type":"owner") OR detailsPair("incident-alert-type":"responder") OR detailsPair("incident-alert-type":"associated"))) OR (status:open AND integration.name:"External NOC")'
 
 async function fetchPage(baseUrl,auth,offset,limit){
   const url=new URL(baseUrl+ENDPOINT)
