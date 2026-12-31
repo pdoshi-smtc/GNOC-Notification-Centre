@@ -70,7 +70,9 @@ function zonedToUtc(y,mo,d,h,mi,tz){
 // ref: when the mail arrived, used to supply a missing year (the next such date on or after ~60 days before ref).
 export function parseDate(str,defaultTz='UTC',ref=Date.now()){
   if(!str) return null
-  let s=' '+str.replace(/\bat\b/gi,' ').replace(/[,;()]/g,' ')+' '
+  // ISO 8601 ("2026-11-15T19:00:00Z", "…T19:00+01:00"): split date and time, and read a trailing Z as UTC
+  const iso=String(str).replace(/(\d{1,2}:\d{2}:\d{2})\.\d+/g,'$1').replace(/(\d{4}-\d{2}-\d{2})T(\d{1,2}:\d{2})/g,'$1 $2').replace(/(\d{1,2}:\d{2}(?::\d{2})?)Z\b/g,'$1 UTC')
+  let s=' '+iso.replace(/\bat\b/gi,' ').replace(/[,;()]/g,' ')+' '
   let offset=null,tz=null
   const off=s.match(/(?:UTC|GMT)?\s*([+-])\s?(\d{1,2}):?(\d{2})\s/)
   if(off&&/\d{1,2}:\d{2}.*[+-]\s?\d/.test(s)){ offset=(off[1]==='-'?-1:1)*(+off[2]*60+ +off[3]); s=s.replace(off[0],' ') }

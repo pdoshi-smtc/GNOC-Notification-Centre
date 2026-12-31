@@ -97,7 +97,7 @@ function status(){
  cabLink.toggleAttribute('data-zero',!data.cabCount)
  const link=$('slackConnect')
  link.hidden=!data.slackClientId||data.slackConnected
- if(!link.hidden) link.href='https://slack.com/oauth/v2/authorize?client_id='+data.slackClientId+'&user_scope='+data.slackScopes+'&redirect_uri='+encodeURIComponent(data.slackRedirect)
+ if(!link.hidden) link.href='https://slack.com/oauth/v2/authorize?client_id='+data.slackClientId+'&user_scope='+data.slackScopes+'&redirect_uri='+encodeURIComponent(data.slackRedirect)+'&state='+encodeURIComponent(data.slackState||'')
 }
 function beep(){
  try{

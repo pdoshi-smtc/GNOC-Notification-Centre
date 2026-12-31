@@ -1,5 +1,6 @@
 ﻿import {createServer} from 'node:http'
-import {readFileSync,writeFileSync,existsSync,renameSync} from 'node:fs'
+import {readFileSync,writeFileSync,existsSync,renameSync,rmSync} from 'node:fs'
+import {dirname,resolve} from 'node:path'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {randomUUID} from 'node:crypto'
@@ -18,11 +19,14 @@ const run=promisify(execFile)
 const root=fileURLToPath(new URL('.',import.meta.url))
 const token=randomUUID()
 try{process.loadEnvFile(root+'.env')}catch{}
-const slackPort=53682
+const slackPort=Number(process.env.SLACK_CALLBACK_PORT)||53682   // must match the redirect URL registered in the Slack app
 const slackRedirect='http://127.0.0.1:'+slackPort+'/slack/callback'
 const clientId=process.env.SLACK_CLIENT_ID
 const clientSecret=process.env.SLACK_CLIENT_SECRET
 const tokenFile=root+'slack-token.json'
+// OAuth "state": only a Connect Slack link from this dashboard session is accepted by the callback.
+const slackState=randomUUID()
+let slackListening=!!(clientId&&clientSecret)
 let slack
 try{if(existsSync(tokenFile)) slack=JSON.parse(readFileSync(tokenFile,'utf8'))}catch{}
 const jsmConfig=process.env.JIRA_BASE_URL&&process.env.JIRA_USER_EMAIL&&process.env.JIRA_API_TOKEN&&{
@@ -44,7 +48,14 @@ async function outlook(id){
 }
 // CAB drafts: partner maintenance mails get a draft External change ticket for the user to verify and create.
 const msgDir=tmpdir()+'/notification-centre-cab/'
+// Saved mails and images are only needed while a draft is open: start clean, and delete a mail's folder when it is done with.
+try{ rmSync(msgDir,{recursive:true,force:true}) }catch{}
 mkdirSync(msgDir,{recursive:true})
+function discardMailFiles(path){
+  if(!path) return
+  const dir=resolve(dirname(path))
+  if(dir.startsWith(resolve(msgDir))&&dir!==resolve(msgDir)) try{ rmSync(dir,{recursive:true,force:true}) }catch{}
+}
 async function readBody(id){
   const dir=msgDir+randomUUID()+'/'
   mkdirSync(dir)
@@ -82,17 +93,18 @@ async function readDropped(name,bytes){
   return {...JSON.parse(stdout.replace(/^\uFEFF/,'')),msgPath:path}
 }
 // Claude Code (signed in with the user's Claude account) writes the description; set CAB_CLAUDE=off in .env to use the rules only.
-const cab=jsmConfig&&cabService({readBody,jira:jiraClient(jsmConfig),stateFile:root+'cab-state.json',log:m=>console.log(m),
+const cab=jsmConfig&&cabService({readBody,jira:jiraClient(jsmConfig),stateFile:root+'cab-state.json',log:m=>console.log(m),discard:discardMailFiles,
   ai:process.env.CAB_CLAUDE==='off'?null:claudeRunner()})
 async function read(){
   const mail=await outlook()
-  const extra={slackClientId:clientId||'',slackConnected:!!slack,slackScopes:SCOPES,slackRedirect}
+  const extra={slackClientId:slackListening?clientId:'',slackConnected:!!slack,slackScopes:SCOPES,slackRedirect,slackState}
   let messages=mail.messages
   let error=mail.error
   if(slack){
     try{
-      const slackMessages=await readSlack(slack.token)
-      messages=[...messages,...slackMessages]
+      const r=await readSlack(slack.token)
+      messages=[...messages,...r.messages]
+      if(r.skipped) error=error||('Slack: '+r.skipped+' conversation'+(r.skipped===1?'':'s')+' could not be checked (Slack rate limit); they are tried again next refresh.')
     }catch(e){
       error=error||('Slack: '+e.message)
     }
@@ -105,7 +117,8 @@ async function read(){
       error=error||('JSM: '+e.message)
     }
   }
-  if(cab){ try{ await cab.scan(mail.messages) }catch(e){ error=error||('CAB: '+e.message) } }
+  // The CAB scan opens new partner mails one by one; it runs in the background so the mail list and alerts are not held up.
+  if(cab) cab.scan(mail.messages).catch(e=>console.log('CAB scan: '+e.message))
   return {...mail,...extra,messages,error,cabCount:cab?cab.count():0}
 }
 const app=monitor(read)
@@ -208,13 +221,21 @@ const slackServer=clientId&&clientSecret&&createServer(async(req,res)=>{
   if(req.method!=='GET'||url.pathname!=='/slack/callback') return end(404)
   const code=url.searchParams.get('code')
   if(!code) return end(400,'Missing code.')
+  if(url.searchParams.get('state')!==slackState) return end(403,'This Slack link did not come from your open dashboard. Start Connect Slack from the dashboard again.')
   try{
     slack=await exchangeCode(clientId,clientSecret,code,slackRedirect)
     writeFileSync(tokenFile,JSON.stringify(slack))
     app.refresh()
     end(200,'<title>Slack connected</title>Slack connected. You can close this tab and return to the dashboard.')
   }catch{end(500,'Could not connect Slack. Close this tab and try again from the dashboard.')}
-}).listen(slackPort,'127.0.0.1')
+})
+if(slackServer){
+  slackServer.on('error',e=>{
+    slackListening=false
+    console.log(e.code==='EADDRINUSE'?'Slack connect is off: port '+slackPort+' is in use (is the dashboard already open?). The dashboard still runs.':'Slack connect is off: '+e.message)
+  })
+  slackServer.listen(slackPort,'127.0.0.1')
+}
 server.listen(0,'127.0.0.1',()=>{
   host='127.0.0.1:'+server.address().port
   console.log('Local Outlook dashboard running. Keep this window open. Press Ctrl+C to stop.')
@@ -222,6 +243,7 @@ server.listen(0,'127.0.0.1',()=>{
   if(process.argv.includes('--check')){
     const headers={Authorization:'Bearer '+token}
     Promise.all([fetch('http://'+host+'/mail'),app.refresh()]).then(async ([blocked])=>{
+      if(cab) await cab.scanIdle()
       const data=await (await fetch('http://'+host+'/mail',{headers})).json()
       console.log({unauthorized:blocked.status,folders:data.folders,count:data.messages.length,offline:data.offline,error:data.error,cabDrafts:data.cabCount,cab:cab?cab.list().map(d=>d.partner+':'+d.decision+(d.missing?.length?' missing '+d.missing.join('/'):'')):'Jira not configured'})
       if(data.error||blocked.status!==403) process.exitCode=1

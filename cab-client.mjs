@@ -83,7 +83,8 @@ function open(id){
   const f=d.fields||{}
   $('fSummary').value=d.summary||''
   $('fStart').value=toInput(f.start); $('fEnd').value=toInput(f.end)
-  for(const k of EDITABLE) if(f[k]) $('f'+k).value=f[k]
+  // Always set every select, so a value from the previously opened draft can never carry over
+  for(const k of EDITABLE){ const sel=$('f'+k); sel.value=f[k]||''; if(sel.selectedIndex<0) sel.selectedIndex=0 }
   $('fLabels').value=(f.labels||[]).join(', ')
   $('fDescription').value=d.description||''
   dirty=false

@@ -2,7 +2,8 @@
 // (signed in with the user's Claude account; no API key). The rules keep the CAB decision and the
 // Jira fields; Claude writes the six description sections and checks the times and partner ticket.
 import {execFile} from 'node:child_process'
-import {mkdirSync,existsSync,readFileSync} from 'node:fs'
+import {mkdirSync,existsSync,readFileSync,writeFileSync} from 'node:fs'
+import {join,delimiter} from 'node:path'
 import {tmpdir} from 'node:os'
 import {descriptionText,summaryOf,fmtUtc,fmtDuration,TBD} from './cab.mjs'
 
@@ -81,7 +82,8 @@ export function mergeAi(entry,ai,rules){
   const ticket=entry.ticket||(ai.partnerTicket&&String(ai.partnerTicket).trim())||null
   if(entry.ticket&&ai.partnerTicket&&!String(ai.partnerTicket).includes(entry.ticket)&&!entry.ticket.includes(String(ai.partnerTicket)))
     warnings.push(`Claude reads the partner ticket as ${ai.partnerTicket}, the rules found ${entry.ticket}.`)
-  const kind=/emergency/i.test(ai.type||'')||/^\S+: Emergency/.test(entry.summary||'')?'Emergency':'Planned'
+  // Emergency if the rules said so (from the subject) or Claude's reading of the mail says so; never downgraded.
+  const kind=entry.kind==='Emergency'||/emergency/i.test(ai.type||'')?'Emergency':'Planned'
   const startText=start?fmtUtc(start):TBD,endText=end?fmtUtc(end):TBD
   const d={partner:entry.partner,kind,ticket,title:String(ai.activityTitle||'').trim()||null,
     vars:{day:start?fmtUtc(start).slice(0,11):null},
@@ -102,18 +104,31 @@ export function mergeAi(entry,ai,rules){
   return {...entry,ticket,summary,description:descriptionText(d),fields,missing,aiWarnings:warnings}
 }
 
-// Where the Claude Code CLI lives: CAB_CLAUDE_CLI, else the npm install's claude.exe, else "claude" on PATH.
-export function findCli(env=process.env){
+// Where the Claude Code CLI lives: CAB_CLAUDE_CLI, else a claude.exe from the npm install, the native installer
+// (%USERPROFILE%\.local\bin) or anywhere on PATH, else plain "claude" (an npm .cmd shim, run through a shell).
+export function findCli(env=process.env,exists=existsSync){
   if(env.CAB_CLAUDE_CLI) return env.CAB_CLAUDE_CLI
-  const npmExe=(env.APPDATA||'')+'/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe'
-  return existsSync(npmExe)?npmExe:'claude'
+  const candidates=[
+    join(env.APPDATA||'','npm','node_modules','@anthropic-ai','claude-code','bin','claude.exe'),
+    join(env.USERPROFILE||'','.local','bin','claude.exe'),
+    ...String(env.PATH||env.Path||'').split(delimiter).filter(Boolean).map(d=>join(d,'claude.exe'))
+  ]
+  return candidates.find(p=>p&&exists(p))||'claude'
 }
 
-// Runs one Claude Code call. Restricted: no tools, no project settings/skills/plugins, nothing saved.
+// Arguments for one restricted call: no tools, no project settings/skills/plugins, nothing saved.
+// The system prompt goes in a file, so nothing long or multi-line passes through the command line.
+export function cliArgs({model,systemFile,shell}){
+  return ['-p','--input-format','stream-json','--output-format','stream-json','--verbose',
+    '--tools',shell?'""':'','--safe-mode','--no-session-persistence','--model',model,'--system-prompt-file',systemFile]
+}
+
 export function claudeRunner({cli=findCli(),model=process.env.CAB_CLAUDE_MODEL||'sonnet',timeout=180000}={}){
-  const cwd=tmpdir()+'/notification-centre-claude/'
+  const cwd=join(tmpdir(),'notification-centre-claude')
   mkdirSync(cwd,{recursive:true})
-  // A plain "claude" (npm .cmd shim) needs a shell on Windows; the .exe does not, so arguments pass through untouched.
+  const systemFile=join(cwd,'cab-system-prompt.txt')
+  writeFileSync(systemFile,SYSTEM)
+  // A .exe runs without a shell, so arguments pass through untouched; only the plain "claude" shim needs one.
   const shell=process.platform==='win32'&&!/\.exe$/i.test(cli)
   const call=(args,input)=>new Promise((resolve,reject)=>{
     const child=execFile(cli,args,{cwd,timeout,windowsHide:true,maxBuffer:16*1024*1024,shell},(err,stdout,stderr)=>{
@@ -124,10 +139,6 @@ export function claudeRunner({cli=findCli(),model=process.env.CAB_CLAUDE_MODEL||
   })
   return {
     async available(){ try{ await call(['--version']); return true }catch{ return false } },
-    async fill(entry){
-      const out=await call(['-p','--input-format','stream-json','--output-format','stream-json','--verbose','--tools','','--safe-mode',
-        '--no-session-persistence','--model',model,'--system-prompt',SYSTEM],buildMessage(entry))
-      return parseReply(out)
-    }
+    async fill(entry){ return parseReply(await call(cliArgs({model,systemFile,shell}),buildMessage(entry))) }
   }
 }
