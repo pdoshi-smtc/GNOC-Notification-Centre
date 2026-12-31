@@ -91,6 +91,13 @@ function status(){
  $('refresh').disabled=!!data.busy&&!lost
  $('updated').textContent=data.updated?'Last updated '+new Date(data.updated).toLocaleString():'Waiting for first sync'
  if(data.folders) $('source').textContent='Inbox and '+(data.folders-1)+' subfolders · Outlook (classic)'
+ const cabLink=$('cabLink')
+ cabLink.hidden=data.cabCount==null
+ cabLink.textContent='CAB drafts'+(data.cabCount?' ('+data.cabCount+')':'')
+ cabLink.toggleAttribute('data-zero',!data.cabCount)
+ const link=$('slackConnect')
+ link.hidden=!data.slackClientId||data.slackConnected
+ if(!link.hidden) link.href='https://slack.com/oauth/v2/authorize?client_id='+data.slackClientId+'&user_scope='+data.slackScopes+'&redirect_uri='+encodeURIComponent(data.slackRedirect)
 }
 function beep(){
  try{

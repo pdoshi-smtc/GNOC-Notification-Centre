@@ -1,2 +1,4 @@
 .env
 slack-token.json
+cab-reference/
+cab-state.json

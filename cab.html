@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CAB drafts · Notification Centre</title><link rel="stylesheet" href="/style.css">
+<script type="module" src="/cab-client.mjs"></script>
+</head>
+<body class="cab-page">
+<header><div class="wrap bar"><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" width="25" height="25" rx="5" fill="#48bfff"/><path d="M1 9h30v17q0 4-4 4H5q-4 0-4-4Z" fill="#2474ee"/><path d="M1 10l15 11 15-11" fill="#0a50bd" stroke="white" stroke-width="2"/></svg>CAB drafts <span>External change tickets from partner mail</span></div><a id="back" href="/">← Mail dashboard</a></div></header>
+<main class="wrap cab-wrap">
+<div id="cabWarning" role="alert" hidden></div>
+<div class="cab-layout">
+<aside class="cab-list" aria-label="Drafts">
+<button id="addOpen" class="add-open" type="button">+ Add a mail</button>
+<div class="cab-list-head"><h2>To review</h2><strong id="cabCount">—</strong></div>
+<div id="cabItems"></div>
+<div id="cabEmpty">Loading…</div>
+<details id="skipped" hidden><summary>No CAB needed (<span id="skipCount">0</span>)</summary><div id="skipItems"></div></details>
+</aside>
+<section class="cab-detail" aria-live="polite">
+<div id="addView" class="add-view" hidden>
+<div class="add-head"><h3>Add a mail the dashboard missed</h3><button id="addClose" type="button" class="quiet small">Close</button></div>
+<div class="tabs" role="tablist">
+<button type="button" role="tab" data-tab="search" aria-selected="true">Search Outlook</button>
+<button type="button" role="tab" data-tab="file" aria-selected="false">Drop a .msg / .eml file</button>
+<button type="button" role="tab" data-tab="paste" aria-selected="false">Paste text</button>
+</div>
+<label class="add-partner">Partner <span>(leave on Auto-detect unless the sender is unknown or detected wrongly)</span>
+<input id="addPartner" list="partnerList" placeholder="Auto-detect"></label>
+<datalist id="partnerList"></datalist>
+<section data-panel="search">
+<form id="searchForm" class="search-form">
+<input id="searchQ" placeholder="Partner ticket number (e.g. T611228636, CN:120040-1, TIS-26-PW0227), subject words or sender" required minlength="3">
+<select id="searchDays" aria-label="Period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select>
+<button class="primary" type="submit">Search</button>
+<label class="inline"><input id="searchBody" type="checkbox"> Also search the message body (slow, up to 2 minutes)</label>
+</form>
+<p class="hint">Searches Inbox and all subfolders, Sent Items and Deleted Items, read or unread. Tip: the partner ticket number finds the exact notice fastest.</p>
+<div id="searchStatus" role="status"></div>
+<div id="searchResults"></div>
+</section>
+<section data-panel="file" hidden>
+<div id="dropZone" class="drop-zone" tabindex="0">Drag a mail here from Outlook, or a saved .msg / .eml file<br><span>or</span><br><label class="quiet pick">Choose a file<input id="fileInput" type="file" accept=".msg,.eml" hidden></label></div>
+<p class="hint">Use this for mail that is not in your mailbox: a shared NOC mailbox, a forward, or a file attached to an old ticket. The file is attached to the CAB.</p>
+<div id="fileStatus" role="status"></div>
+</section>
+<section data-panel="paste" hidden>
+<form id="pasteForm" class="paste-form">
+<label>From (sender address)<input id="pasteFrom" placeholder="e.g. noc@partner.com"></label>
+<label>Subject<input id="pasteSubject" required></label>
+<label class="full">Mail body<textarea id="pasteText" rows="14" required placeholder="Paste the whole notification text"></textarea></label>
+<div class="cab-actions"><button class="primary" type="submit">Draft CAB</button><span class="hint">The original mail cannot be attached when pasting; attach it in Jira yourself if needed.</span></div>
+</form>
+<div id="pasteStatus" role="status"></div>
+</section>
+</div>
+<div id="cabPlaceholder" class="cab-placeholder">Choose a draft on the left to check it against the mail.</div>
+<div id="cabView" hidden>
+<div class="cab-columns">
+<article class="cab-mail">
+<h3>Partner mail</h3>
+<dl><dt>From</dt><dd id="mFrom"></dd><dt>Subject</dt><dd id="mSubject"></dd><dt>Received</dt><dd id="mReceived"></dd></dl>
+<pre id="mBody"></pre>
+<div id="mImages" class="mail-images" hidden></div>
+</article>
+<form id="cabForm" class="cab-form" autocomplete="off">
+<h3>Ticket to create</h3>
+<div id="aiBar" class="ai-bar" hidden></div>
+<div id="cabNotice" class="cab-notice" hidden></div>
+<div class="partner-row full"><label>Partner<input id="fPartner" list="partnerList"></label><button id="redraft" type="button" class="quiet">Re-draft with this partner</button></div>
+<label class="full">Summary<input id="fSummary" required></label>
+<div class="fixed"><span><b>Project</b>GNOC · Change</span><span><b>Change type</b>External</span><span><b>Approver</b>Asim Khamari</span><span><b>Assignee</b>You</span></div>
+<label>Planned start (UTC)<input id="fStart" type="datetime-local" required></label>
+<label>Planned end (UTC)<input id="fEnd" type="datetime-local" required></label>
+<label>System Impact<select id="fsystemImpact"><option>Minor / Localized</option><option>Moderate / Limited</option><option>Significant / Large</option><option>Extensive / Widespread</option></select></label>
+<label>Customer Impact<select id="fcustomerImpact"><option>No Impact</option><option>Single Customer Impact</option><option>Multiple Customer Impact</option></select></label>
+<label>Change risk<select id="fchangeRisk"><option>Low</option><option>Medium</option><option>High</option><option>Critical</option></select></label>
+<label>Change reason<select id="fchangeReason"><option>Maintenance</option><option>Upgrade</option><option>Repair</option><option>New functionality</option><option>Other</option></select></label>
+<label>Customer notification required?<select id="fcustomerNotificationRequired"><option>No</option><option>Yes</option></select></label>
+<label>Labels (comma separated)<input id="fLabels"></label>
+<label class="full">Description<textarea id="fDescription" rows="22" spellcheck="true"></textarea></label>
+<label class="verify full"><input id="fVerified" type="checkbox"> I have checked these details against the partner mail.</label>
+<div class="cab-actions">
+<button id="create" type="submit" class="primary" disabled>Create in Jira</button>
+<button id="aiRewrite" type="button" class="quiet">Re-write with Claude</button>
+<button id="copyClaude" type="button" title="Copy the mail, draft and rules as a prompt for Claude Desktop">Copy for Claude</button>
+<button id="dismiss" type="button" class="quiet">Dismiss</button>
+</div>
+<div id="cabResult" role="status"></div>
+</form>
+</div>
+</div>
+</section>
+</div>
+</main></body></html>
